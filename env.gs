@@ -1,0 +1,43 @@
+const WEB_HOOK_URL_SCHOOL = 'https://datawrk.onluyen.vn/worker/exam/export-test';
+const WEB_HOOK_URL_KHAO_THI = 'https://datawrk.onluyen.vn/worker/international-exam/export-test';
+const WEB_HOOK_URL_SEND_TEAMS_MESSAGE = 'https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA';
+const DATA_EXAMS_SHEET_ID = '818320019';
+const FOLLOW_EXAMS_SHEET_ID = '0';
+const ID_FILE_ID_MANAGER_TEMPLATE = '1zjpFqAMF5NTARMLwNfe0JMlllenzlavbTRaQpNGkZsA';
+const ID_FOLDER_ID_MANAGER = '1lqiBBORapnCBgyVP2w1tesxNeO2Ts-L0';
+const ID_FOLDER_REPORT_DOWNLOAD_MANAGER = '1HoWAKZ9eL9TxhNT4UC2jIc5OX_td9AA1';
+const ID_FOLDER_SBD = '1jP5wzZC6hH3AoESmpOolPnBUrqr4ddcu';
+const ID_FOLDER_ACC = '1VxcMpzlMxH-CHTDycZliT0dQUs53dOTb';
+const WEBHOOK_URL = "https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA";
+const TEAMS_TARGET_GROUP_NAME = 'Cấu hình, check view đề trường/sở';
+// const TEAMS_TARGET_GROUP_NAME = 'TEST BOT';
+// const TEAMS_TARGET_GROUP_NAME = 'Tool Data';
+const EXAM_MANAGER_FILE_ID = '10YvLkba7Q3a4vV474pwo7kY3TRLbbCIkcKhPufj5DCw';
+const EXAM_MANAGER_SHEET_ID = '1059432895';
+const TEAMS_EMAIL_RECIVER_ERROR_MESSAGE = 'thambt@edmicro.vn';
+const TEMPLATE_FILE_DOWNLOAD_REPORT = '17H-wuo0tuljPpHZeSn3_iqaY47d7Xt-AmV46wP6jxvk';
+const TEMPLATE_SHEET_DOWNLOAD_REPORT = '0';
+const ACC_SHEET_NAME = 'Danh sách HS toàn trường';
+const REPORT_STD_LIST_SHEET_ID = '287227908';
+const REPORT_STD_LIST_SHEET_ID_DGNL = '572164596';
+const REPORT_TEMP_SHEET_ID = '579905662';
+const REPORT_SUMMARY_SHEET_ID = '1361268042';
+const PD_GID = '1818189179';
+const TU_DUY_DINH_LUONG_GID = '272390898';
+const TU_DUY_DINH_LUONG_SHEET_NAME = 'Tư duy Định lượng';
+const TU_DUY_DINH_TINH_GID = '1185126305';
+const TU_DUY_DINH_TINH_SHEET_NAME = 'Tư duy Định tính';
+const TIENG_ANH_GID = '1013799333';
+const TIENG_ANH_SHEET_NAME = 'Tiếng Anh';
+const KHOA_HOC_GID = '701293528';
+const SUMMARY_GID = '433707677';
+const STATISTICS_GID = '1464445360';
+
+// Khai báo hằng số trả BC về file KD
+const SUMMARY_REPORT_FILE_ID = '1LwcJ6LqjNXXDwodSiN-LC9dugA7Z64RXjrbYAsBfE8g';
+const SUMMARY_FILE_SETTING_SHEET_ID = '546185212';
+const BUSINESS_EXAM_REPORT_SHEET_NAME = 'DS BC Thi';
+
+// Khai báo cacs hằng số gửi tin nhắn Teams
+const MAX_RETRIES = 10;         // Số lần thử tối đa
+const RETRY_DELAY = 7000;       // Nghỉ 7 giây giữa các lần thử
