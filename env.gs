@@ -38,6 +38,20 @@ const SUMMARY_REPORT_FILE_ID = '1LwcJ6LqjNXXDwodSiN-LC9dugA7Z64RXjrbYAsBfE8g';
 const SUMMARY_FILE_SETTING_SHEET_ID = '546185212';
 const BUSINESS_EXAM_REPORT_SHEET_NAME = 'DS BC Thi';
 
-// Khai báo cacs hằng số gửi tin nhắn Teams
+// Khai báo các hằng số gửi tin nhắn Teams
 const MAX_RETRIES = 10;         // Số lần thử tối đa
 const RETRY_DELAY = 7000;       // Nghỉ 7 giây giữa các lần thử
+
+const ID_FOLDER_EXAM_SCHOOL = '1sz_12a8UGbkn3FmVJtiiG5lfisXCJ53Q';
+
+const FOLLOW_EXAMS_SHEET_NAME = 'Theo dõi';
+const ROW_FOLLOW_EXAMS_START = 3;
+
+// Khai báo các cột trong sheet "Theo dõi" (0-based: A=0)
+const COL_FOLLOW_EXAMS = {
+  TEN_TRUONG:  3,  // Cột D: Tên trường → làm tên folder chính
+  KHOI:        7,  // Cột H: Khối (10, 11, 12...) → tạo subfolder "Khối XX"
+  NGAY_THI:    9,  // Cột J: Ngày (lấy ngày đầu tiên) → tạo folder ngày
+  LOAI:        11, // Cột L: Loại → chỉ xử lý khi = "Trường"
+  LINK_FOLDER: 13  // Cột N: Ghi link folder cha vào đây
+};

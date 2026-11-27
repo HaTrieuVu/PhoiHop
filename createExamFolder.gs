@@ -1,21 +1,7 @@
 // ============================================================
-// CẤU HÌNH
-// ============================================================
-var CONFIG = {
-  PARENT_FOLDER_ID: '1sz_12a8UGbkn3FmVJtiiG5lfisXCJ53Q', // ← Thay ID folder cha của bạn
-  SHEET_NAME: 'Theo dõi',   // ← Tên sheet
-  START_ROW: 3,             // Dòng bắt đầu dữ liệu (bỏ qua header)
-
-  COL_D: 4,   // Tên trường → làm tên folder chính
-  COL_H: 8,   // Khối (10, 11, 12...) → tạo subfolder "Khối XX"
-  COL_J: 10,  // Ngày (lấy ngày đầu tiên) → tạo folder ngày
-  COL_L: 12,  // Loại → chỉ xử lý khi = "Trường"
-  COL_N: 14,  // Ghi link folder cha vào đây
-};
-
-// ============================================================
 // HÀM CHÍNH – chạy theo trigger (mỗi 1 phút hoặc thủ công)
 // Cấu trúc: Tên trường -> Ngày -> Khối XX
+// Toàn bộ ID, tên sheet, dòng bắt đầu & cột lấy từ file env.gs
 // ============================================================
 function autoCreateFolders() {
   var lock = LockService.getScriptLock();
@@ -28,33 +14,33 @@ function autoCreateFolders() {
 
   try {
     var ss    = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
-    if (!sheet) { Logger.log('❌ Không tìm thấy sheet: ' + CONFIG.SHEET_NAME); return; }
+    var sheet = ss.getSheetByName(FOLLOW_EXAMS_SHEET_NAME);
+    if (!sheet) { Logger.log('❌ Không tìm thấy sheet: ' + FOLLOW_EXAMS_SHEET_NAME); return; }
 
     var lastRow = sheet.getLastRow();
-    if (lastRow < CONFIG.START_ROW) return;
+    if (lastRow < ROW_FOLLOW_EXAMS_START) return;
 
-    var numRows = lastRow - CONFIG.START_ROW + 1;
-    // Đọc từ cột A đến cột N (14 cột)
-    var data = sheet.getRange(CONFIG.START_ROW, 1, numRows, CONFIG.COL_N).getValues();
+    var numRows = lastRow - ROW_FOLLOW_EXAMS_START + 1;
+    var numCols = COL_FOLLOW_EXAMS.LINK_FOLDER + 1; // Đọc từ cột A (0) đến cột N (13) → 14 cột
+    var data    = sheet.getRange(ROW_FOLLOW_EXAMS_START, 1, numRows, numCols).getValues();
 
-    var parentFolder = DriveApp.getFolderById(CONFIG.PARENT_FOLDER_ID);
+    var parentFolder = DriveApp.getFolderById(ID_FOLDER_EXAM_SCHOOL);
     var tz = ss.getSpreadsheetTimeZone();
 
     for (var i = 0; i < data.length; i++) {
       var row        = data[i];
-      var currentRow = i + CONFIG.START_ROW;
+      var currentRow = i + ROW_FOLLOW_EXAMS_START;
 
       // --- Kiểm tra cột L = "Trường" ---
-      var loai = row[CONFIG.COL_L - 1];
+      var loai = row[COL_FOLLOW_EXAMS.LOAI];
       if (!loai || loai.toString().trim() !== 'Trường') continue;
 
       // --- Bỏ qua nếu cột N đã có link ---
-      var existingLink = row[CONFIG.COL_N - 1];
+      var existingLink = row[COL_FOLLOW_EXAMS.LINK_FOLDER];
       if (existingLink && existingLink.toString().trim() !== '') continue;
 
       // --- Lấy tên folder từ cột D ---
-      var tenTruong = row[CONFIG.COL_D - 1];
+      var tenTruong = row[COL_FOLLOW_EXAMS.TEN_TRUONG];
       if (!tenTruong || tenTruong.toString().trim() === '') {
         Logger.log('⏭️ Dòng ' + currentRow + ': Cột D trống, bỏ qua.');
         continue;
@@ -62,13 +48,14 @@ function autoCreateFolders() {
       tenTruong = tenTruong.toString().trim();
 
       // --- Lấy khối từ cột H ---
-      var khoiList = parseKhoi(row[CONFIG.COL_H - 1]);
+      var khoiList = parseKhoi(row[COL_FOLLOW_EXAMS.KHOI]);
 
       // --- Lấy ngày đầu tiên từ cột J ---
-      var ngayStr = parseFirstDate(row[CONFIG.COL_J - 1], tz);
+      var ngayStr = parseFirstDate(row[COL_FOLLOW_EXAMS.NGAY_THI], tz);
 
       // --- Ghi placeholder để tránh trigger khác tạo trùng ---
-      sheet.getRange(currentRow, CONFIG.COL_N).setValue('CREATING...');
+      var linkCol1Based = COL_FOLLOW_EXAMS.LINK_FOLDER + 1;
+      sheet.getRange(currentRow, linkCol1Based).setValue('CREATING...');
       SpreadsheetApp.flush();
 
       try {
@@ -93,7 +80,7 @@ function autoCreateFolders() {
 
         // Ghi link folder CHA (mainFolder) vào cột N
         var mainLink = mainFolder.getUrl();
-        sheet.getRange(currentRow, CONFIG.COL_N).setValue(mainLink);
+        sheet.getRange(currentRow, linkCol1Based).setValue(mainLink);
         SpreadsheetApp.flush();
 
         Logger.log('✅ Dòng ' + currentRow + ': "' + mainFolderName + '" → ' + mainLink);
@@ -101,7 +88,7 @@ function autoCreateFolders() {
       } catch (rowErr) {
         Logger.log('❌ Dòng ' + currentRow + ': ' + rowErr.message);
         // Xóa placeholder → lần chạy sau thử lại
-        sheet.getRange(currentRow, CONFIG.COL_N).setValue('');
+        sheet.getRange(currentRow, linkCol1Based).setValue('');
         SpreadsheetApp.flush();
       }
     }

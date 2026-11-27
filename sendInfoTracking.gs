@@ -1,6 +1,6 @@
 /**
  * Chuyển thông tin kỳ thi từ sheet nguồn sang sheet theo dõi
- * Chỉ chuyển các dòng thỏa mãn: Trạng thái T = "Sẵn sàng chuyển" và AB = true
+ * Chỉ chuyển các dòng thỏa mãn: Chuyển Data (W) = "Sẵn sàng chuyển" và Check create (AB) = true
  */
 function sendInfoTracking() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -13,7 +13,6 @@ function sendInfoTracking() {
   }
 
   const targetSheetLastRow = getLastDataRowInColumn(targetSheet);
-
   const rowNumber = targetSheetLastRow + 1;
 
   const dataMessage = [];
@@ -23,43 +22,44 @@ function sendInfoTracking() {
   const rowsToAppend = [];
   const transferredIds = [];
 
+  // Đọc sẵn dữ liệu sheet đích 1 lần bên ngoài vòng lặp để tối ưu tốc độ
+  const targetData = targetSheetLastRow > 0
+    ? targetSheet.getRange('A1:Y' + targetSheetLastRow).getValues()
+    : [];
+
   // Bắt đầu từ dòng 2 (bỏ header)
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
 
-    // Dừng nếu cột B (index 1) trống
+    // Dừng nếu cột B (Mã công việc - index 1) trống
     if (!row[1]) break;
 
-    const statusT = row[19];   // Cột T
-    const statusAB = row[27];  // Cột AB
+    const statusW  = String(row[22] || '').trim(); // Cột W - Chuyển Data
+    const statusAB = row[27];                       // Cột AB - Check create
 
     // Điều kiện lọc chính
-    if (statusT !== "Sẵn sàng chuyển" || statusAB !== true) {
+    if (statusW !== "Sẵn sàng chuyển" || statusAB !== true) {
       continue;
     }
-    // Tính dữ liệu mockExamDate (ngày thi thử - là dữ liệu tại cột O của dòng có dữ liệu tại cột C === row[1])
-    let mockExamDate = '';
-    const currentExamId = row[1];        // Giá trị cột B của dòng hiện tại
 
-    // Duyệt lại toàn bộ data
+    // Tính dữ liệu mockExamDate (Giờ thi tại cột T [index 19] của dòng Sub có Parent [index 2] === row[1])
+    let mockExamDate = '';
+    const currentExamId = row[1]; // Cột B - Mã công việc
+
     for (let j = 1; j < data.length; j++) {
       if (j === i) continue;
-      
       const checkRow = data[j];
       if (checkRow[2] === currentExamId) {
-        mockExamDate = checkRow[14];
+        mockExamDate = checkRow[19]; // Cột T - Giờ thi
         break;
       }
     }
 
-    // Nếu không tìm thấy mockExamDate, có thể để null hoặc gán giá trị mặc định
     if (!mockExamDate) {
       Logger.log(`Không tìm thấy mockExamDate cho Exam ID: ${currentExamId}`);
     }
 
-    const targetData = targetSheet.getRange('A1:Y' + targetSheetLastRow).getValues();
-
-    let processedRow = processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, targetData);
+    const processedRow = processExamRow(row, rowNumber + rowsToAppend.length, dataMessage, mentionList, mockExamDate, targetData);
     if (processedRow) {
       rowsToAppend.push(processedRow);
       transferredIds.push(row[1]);
@@ -71,7 +71,9 @@ function sendInfoTracking() {
     return;
   }
 
-  if (dataMessage.length) sendTeamsMessageAsignToManager(mentionList, dataMessage);
+  if (dataMessage.length) {
+    sendTeamsMessageAsignToManager(mentionList, dataMessage);
+  }
 
   appendToTargetSheet(targetSheet, rowsToAppend);
   SpreadsheetApp.flush();
@@ -86,12 +88,12 @@ function sendInfoTracking() {
 /**
  * Xử lý một dòng dữ liệu thỏa mãn điều kiện
  * @param {Array} row - Dòng dữ liệu từ sheet nguồn
- * @param {number} rowNumber - Số thứ tự dòng (dùng để log nếu cần)
+ * @param {number} rowNumber - Số thứ tự dòng
  * @returns {Array|null} Dòng dữ liệu mới hoặc null nếu lỗi nghiêm trọng
  */
 function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, targetData) {
   try {
-    const startDate = row[11]; // Cột L - Ngày bắt đầu thi
+    const startDate = row[17]; // Cột R (index 17) - Start date
     let deadline = new Date(startDate);
     deadline.setDate(deadline.getDate() - 3);
 
@@ -106,27 +108,32 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
     const newSS = SpreadsheetApp.openById(fileId);
     const mainSheet = newSS.getSheets()[0];
 
-    // Phân quyền editor (cột R)
-    addEditorsToFile(fileId, row[17]);
+    // Phân quyền editor: Cột Y (index 24) - Email assigner
+    addEditorsToFile(fileId, row[24]);
 
-    // Xử lý danh sách môn học (cột P)
-    processSubjects(mainSheet, row[15]);
+    // Xử lý danh sách môn học: Cột L (index 11) - Môn thi
+    processSubjects(mainSheet, row[11]);
 
-    // Xử lý các khối lớp (cột W) - đổi tên & copy sheet
-    processGrades(newSS, mainSheet, row[22]);
+    // Xử lý các khối lớp: Cột K (index 10) - Khối lớp
+    processGrades(newSS, mainSheet, row[10]);
 
-    // Xử lý thời gian xuất báo cáo (cột O)
-    const exportReportTimes = formatExportReportTimes(row[14]);
+    // Xử lý thời gian xuất báo cáo: Cột T (index 19) - Giờ thi
+    const rawExamTime = String(row[19] || '');
+    const exportReportTimes = formatExportReportTimes(rawExamTime);
 
-    const newMentionList = row[26].split(',').map(s => s.trim()).filter(s => s);
-    
+    // Cột AA (index 26) - Họ tên trưởng phòng bộ phận phụ trách đề
+    const newMentionList = String(row[26] || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(s => s);
+
     const uniqueMentions = new Set([...mentionList, ...newMentionList]);
     mentionList.length = 0;
     uniqueMentions.forEach(item => mentionList.push(item));
 
-    const schoolId = row[28];
-    const examType = row[4];
-    const examCategory = row[23];
+    const schoolId     = row[28]; // Cột AC (index 28) - ID trường
+    const examType     = row[4];  // Cột E (index 4)   - Loại công việc
+    const examCategory = row[12]; // Cột M (index 12)  - Đề (Onluyen / Trường)
 
     const filterOldFileID = targetData.filter(r => {
       if (r[2] !== schoolId) return false;
@@ -142,7 +149,7 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
 
     const oldExamFileID = filterOldFileID
       .map(r => {
-        const firstExamDate = (r[9] || '')
+        const firstExamDate = String(r[9] || '')
           .split('\n')
           .flatMap(s => s.split(','))
           .map(s => s.trim())
@@ -151,48 +158,48 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
       })
       .join('<br>');
 
-    if (row[23] === 'Onluyen') {
+    if (examCategory === 'Onluyen') {
       const rowMessage = {
-        schoolName: row[6],
-        grade: row[22],
-        subject: row[15],
-        examDateTime: row[14].split('\n').map(s => s.trim()).filter(s => s)[0],
+        schoolName: row[7],      // Cột H (index 7) - Trường
+        grade: row[10],          // Cột K (index 10) - Khối lớp
+        subject: row[11],        // Cột L (index 11) - Môn thi
+        examDateTime: rawExamTime.split('\n').map(s => s.trim()).filter(s => s)[0] || '',
         deadline: deadline,
         fileManagerId: fileUrl,
-        examType: row[4],
+        examType: examType,
         oldExamFileID: oldExamFileID
-      }
+      };
 
       dataMessage.push(rowMessage);
     }
 
-    // Tạo dòng dữ liệu mới cho sheet đích
+    // Tạo dòng dữ liệu mới cho sheet đích (bắt đầu ghi từ cột B)
     return [
-        row[1],               // B
-        schoolId,              // AB
-        row[6],               // G
-        row[7],               // H
-        examType,               // E
-        row[15],              // P (môn học)
-        row[22],              // W (khối lớp)
-        mockExamDate,
-        row[14],              // O (thời gian xuất BC gốc)
-        row[13],              // N
-        examCategory,              // X
-        deadline,             // Deadline (L - 3 ngày)
-        row[24],              // Y
-        row[17],              // R (danh sách email)
-        fileUrl,              // URL file quản lý ID
-        fileId,               // ID file
-        exportReportTimes,    // Thời gian xuất báo cáo đã format
-        row[20],              // Kinh doanh
-        '',                   // Tự chọn
-        'Chưa có',            // Trạng thái ID
-        'Chờ',                // Trạng thái check đề
-        'Chờ ID',             // Trạng thái cấu hình thi Test
-        'Chờ ID',             // Trạng thái cấu hình chính thức
-        'Chờ',                // Trạng thái xuất Báo cáo
-      ];
+      row[1],               // Cột B: ID kỳ thi (Mã công việc)
+      schoolId,             // Cột C: ID trường
+      row[7],               // Cột D: Trường
+      row[6],               // Cột E: Khu vực
+      examType,             // Cột F: Loại kỳ thi (Loại công việc)
+      row[11],              // Cột G: Môn thi
+      row[10],              // Cột H: Khối
+      mockExamDate,         // Cột I: Ngày - giờ thi thử
+      row[19],              // Cột J: Ngày - giờ thi
+      row[13],              // Cột K: Hình thức thi (cột N ở DATA thi)
+      examCategory,         // Cột L: Đề (Onluyen / Trường)
+      deadline,             // Cột M: Deadline
+      row[25],              // Cột N: Link đề gốc (cột Z ở DATA thi)
+      "",                   // Cột O: ID kỳ thi cấu hình
+      fileUrl,              // Cột P: URL file quản lý ID
+      fileId,               // Cột Q: ID file
+      exportReportTimes,    // Cột R: Thời gian xuất báo cáo đã format
+      row[8],               // Cột S: Kinh doanh (B2B)
+      '',                   // Cột T: Tự chọn
+      'Chưa có',            // Cột U: Trạng thái ID
+      'Chờ',                // Cột V: Trạng thái check đề
+      'Chờ ID',             // Cột W: Trạng thái cấu hình thi Test
+      'Chờ ID',             // Cột X: Trạng thái cấu hình chính thức
+      'Chờ',                // Cột Y: Báo cáo
+    ];
   } catch (error) {
     Logger.log(`Lỗi xử lý dòng ${rowNumber}: ${error.message}`);
     return null;
@@ -207,13 +214,11 @@ function createIdManagerFile(row) {
   const folder = DriveApp.getFolderById(ID_FOLDER_ID_MANAGER);
   const template = DriveApp.getFileById(ID_FILE_ID_MANAGER_TEMPLATE);
 
-  const examName = row[6] || "Unknown";
-  const examDate = row[11] ? new Date(row[11]).toLocaleDateString() : "Unknown";
+  const examName = row[7] || "Unknown"; // Cột H (index 7) - Tên trường
+  const examDate = row[17] ? new Date(row[17]).toLocaleDateString('vi-VN') : "Unknown"; // Cột R (index 17) - Start date
   const newFileName = `File ID _ ${examName} _ ${examDate}`;
 
   const newFile = template.makeCopy(newFileName, folder);
-  
-  // Đảm bảo file nằm đúng folder (thường không cần nhưng để chắc chắn)
   newFile.moveTo(folder);
 
   return {
@@ -231,10 +236,10 @@ function addEditorsToFile(fileId, editorsRaw) {
   if (!editorsRaw) return;
 
   const file = DriveApp.getFileById(fileId);
-  const emails = editorsRaw
+  const emails = String(editorsRaw)
     .split(',')
     .map(e => e.trim())
-    .filter(e => e && /\S+@\S+\.\S+/.test(e)); // lọc email cơ bản
+    .filter(e => e && /\S+@\S+\.\S+/.test(e));
 
   emails.forEach(email => {
     try {
@@ -246,26 +251,25 @@ function addEditorsToFile(fileId, editorsRaw) {
 }
 
 /**
- * Xử lý danh sách môn học → ghi vào các cột 5,9,13,17,...
+ * Xử lý danh sách môn học → ghi vào các cột 1, 5, 9, 13,...
  * @param {Sheet} sheet 
  * @param {string} subjectsRaw 
  */
 function processSubjects(sheet, subjectsRaw) {
   if (!subjectsRaw) return;
 
-  const subjects = subjectsRaw
+  const subjects = String(subjectsRaw)
     .split(',')
     .map(s => s.trim())
     .filter(s => s);
 
   subjects.forEach((subject, index) => {
-    const col = 4 * index + 1; // 5, 9, 13, 17,...
+    const col = 4 * index + 1;
     sheet.getRange(1, col).setValue(subject);
   });
 
-  // Xóa cột thừa nếu có
   if (subjects.length > 0) {
-    const lastUsedCol = 4 * subjects.length; // đến cột cuối của môn cuối
+    const lastUsedCol = 4 * subjects.length;
     const maxCols = sheet.getMaxColumns();
     if (lastUsedCol < maxCols) {
       sheet.deleteColumns(lastUsedCol + 1, maxCols - lastUsedCol);
@@ -282,17 +286,15 @@ function processSubjects(sheet, subjectsRaw) {
 function processGrades(ss, firstSheet, gradesRaw) {
   if (!gradesRaw) return;
 
-  const grades = gradesRaw
+  const grades = String(gradesRaw)
     .split(',')
     .map(g => g.trim())
     .filter(g => g);
 
   if (grades.length === 0) return;
 
-  // Đổi tên sheet đầu tiên
   firstSheet.setName("Khối " + grades[0]);
 
-  // Copy sheet cho các khối còn lại
   for (let i = 1; i < grades.length; i++) {
     const copied = firstSheet.copyTo(ss);
     copied.setName("Khối " + grades[i]);
@@ -300,20 +302,18 @@ function processGrades(ss, firstSheet, gradesRaw) {
 }
 
 /**
- * Format lại chuỗi thời gian xuất báo cáo (cột O)
+ * Format lại chuỗi thời gian xuất báo cáo (cột T)
  * Thêm 30 phút vào giờ kết thúc của khung giờ CUỐI CÙNG
- * Chỉ trả về kết quả của dòng cuối cùng
  */
 function formatExportReportTimes(rawTimes) {
   if (!rawTimes) return "";
 
-  const lines = rawTimes.split('\n')
+  const lines = String(rawTimes).split('\n')
     .map(line => line.trim())
     .filter(line => line);
 
   if (lines.length === 0) return "";
 
-  // Chỉ xử lý dòng cuối cùng
   const lastLine = lines[lines.length - 1];
   const parts = lastLine.split(',').map(p => p.trim());
 
@@ -322,7 +322,7 @@ function formatExportReportTimes(rawTimes) {
   const dateStr = parts[0];
   const timeRange = parts[1];
 
-  const endTimeStr = timeRange.split('-')[1]?.trim().replace('h', ':') || '';  // chú ý: lấy giờ kết thúc
+  const endTimeStr = timeRange.split('-')[1]?.trim().replace('h', ':') || '';
   if (!endTimeStr) return "Không tìm thấy giờ kết thúc";
 
   const [day, month, year] = dateStr.split('/').map(Number);
@@ -352,22 +352,18 @@ function formatExportReportTimes(rawTimes) {
 
 /**
  * Gửi thông báo Teams cho trưởng phòng / quản lý khi có kỳ thi được chuyển sang theo dõi
- * @param {Array} mentionList - Danh sách email hoặc tên cần mention
- * @param {Array} dataMessage - Danh sách các dòng dữ liệu cần gửi thông báo
  */
 function sendTeamsMessageAsignToManager(mentionList, dataMessage) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
-  // Lấy thông tin file và sheet đích
   const fileUrl = ss.getUrl();
   const fileName = ss.getName();
-  
+
   const targetSheet = ss.getSheetById(FOLLOW_EXAMS_SHEET_ID);
   if (!targetSheet) {
     Logger.log("Không tìm thấy sheet theo dõi với ID: " + FOLLOW_EXAMS_SHEET_ID);
     return;
   }
-  
+
   const sheetName = targetSheet.getName();
   const sheetId = targetSheet.getSheetId();
 
@@ -375,33 +371,23 @@ function sendTeamsMessageAsignToManager(mentionList, dataMessage) {
 
   dataMessage.forEach((row, i) => {
     const stt = i + 1;
-    const schoolName = row.schoolName;
-    const grade = row.grade;
-    const subject = row.subject;
-    const examDateTime = row.examDateTime;
-    const deadline = formatDate(row.deadline);
-    const fileManagerId = row.fileManagerId;
-    const examType = row.examType;
-    const oldExamFileID = row.oldExamFileID;
-
     rowTableExam += `
       <tr>
         <td>${stt}</td>
-        <td>${schoolName}</td>
-        <td>${grade}</td>
-        <td>${subject}</td>
-        <td>${examDateTime}</td>
-        <td>${deadline}</td>
-        <td><a href='${fileManagerId}'>link file</a></td>
-        <td>${examType}</td>
-        <td>${oldExamFileID}</td>
+        <td>${row.schoolName}</td>
+        <td>${row.grade}</td>
+        <td>${row.subject}</td>
+        <td>${row.examDateTime}</td>
+        <td>${formatDate(row.deadline)}</td>
+        <td><a href='${row.fileManagerId}'>link file</a></td>
+        <td>${row.examType}</td>
+        <td>${row.oldExamFileID}</td>
       </tr>`;
-  })
+  });
 
   const now = new Date();
 
-  // Tạo nội dung HTML cho Teams
-  let message = `<p><b>[TẠO ĐỀ THI]</b></p>
+  const message = `<p><b>[TẠO ĐỀ THI]</b></p>
     <br>
     <p><i>Xin chào Team Nội dung,</i></p>
     <br>
@@ -432,8 +418,6 @@ function sendTeamsMessageAsignToManager(mentionList, dataMessage) {
 
 /**
  * Ghi dữ liệu mới vào sheet đích (bắt đầu từ cột B)
- * @param {Sheet} targetSheet 
- * @param {Array[]} dataRows 
  */
 function appendToTargetSheet(targetSheet, dataRows) {
   const lastRow = getLastDataRowInColumn(targetSheet);
@@ -444,9 +428,7 @@ function appendToTargetSheet(targetSheet, dataRows) {
 }
 
 /**
- * Cập nhật cột T thành "Đã chuyển" cho các ID trong danh sách
- * tại file quản lý kỳ thi và sheet đã khai báo
- * @param {string[]} ids - Mảng các ID (giá trị cột B) cần cập nhật
+ * Cập nhật cột W (Chuyển Data) thành "Đã chuyển" cho các ID trong danh sách
  */
 function updateStatusInManagerFile(ids) {
   try {
@@ -459,45 +441,27 @@ function updateStatusInManagerFile(ids) {
     }
 
     const data = managerSheet.getDataRange().getValues();
-    const updates = [];
+    const targetIds = [...ids];
+    const rangesToUpdate = [];
 
-    // Tìm các dòng có ID khớp và ghi nhận vị trí để update
-    for (let i = 1; i < data.length; i++) {  // Bỏ header
-      const row = data[i];
-      const id = row[1];  // Cột B - index 1
-
-      if (id && ids.includes(id)) {
-        // Cột T là cột thứ 20 (A=1, B=2, ..., T=20)
-        updates.push({
-          row: i + 1,           // Số dòng thực tế trong sheet
-          value: "Đã chuyển"
-        });
-
-        // Optional: Xóa ID khỏi danh sách để tối ưu nếu danh sách lớn
-        const idx = ids.indexOf(id);
-        if (idx !== -1) ids.splice(idx, 1);
-        if (ids.length === 0) break;
+    for (let i = 1; i < data.length; i++) {
+      const id = data[i][1]; // Cột B - index 1
+      if (id && targetIds.includes(id)) {
+        // Cột W là cột thứ 23 (A=1, B=2, ..., W=23)
+        rangesToUpdate.push(`W${i + 1}`);
+        const idx = targetIds.indexOf(id);
+        if (idx !== -1) targetIds.splice(idx, 1);
+        if (targetIds.length === 0) break;
       }
     }
 
-    // Thực hiện ghi hàng loạt (batch update) để nhanh hơn
-    if (updates.length > 0) {
-      const requests = updates.map(u => ({
-        range: managerSheet.getRange(u.row, 20), // cột T = 20
-        value: u.value
-      }));
-
-      // Ghi nhiều giá trị một lần
-      updates.forEach(u => {
-        managerSheet.getRange(u.row, 20).setValue(u.value);
-      });
-
+    if (rangesToUpdate.length > 0) {
+      managerSheet.getRangeList(rangesToUpdate).setValue("Đã chuyển");
       SpreadsheetApp.flush();
-      Logger.log(`Đã cập nhật trạng thái "Đã chuyển" cho ${updates.length} dòng trong file quản lý`);
+      Logger.log(`Đã cập nhật trạng thái "Đã chuyển" cho ${rangesToUpdate.length} dòng trong file quản lý`);
     } else {
       Logger.log("Không tìm thấy ID nào khớp để cập nhật trạng thái trong file quản lý");
     }
-
   } catch (error) {
     Logger.log(`Lỗi khi cập nhật trạng thái trong file quản lý: ${error.message}`);
   }
