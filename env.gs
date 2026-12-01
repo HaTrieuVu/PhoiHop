@@ -35,12 +35,12 @@ const SUMMARY_GID = '433707677';
 const STATISTICS_GID = '1464445360';
 
 const WEBHOOK_GET_DATA_CAU_HINH = 'https://ipwfffxqwylcwptojhw4bz5aui0hdjbs.lambda-url.ap-southeast-1.on.aws/exams'; // api lấy cấu hình của kỳ thi
-const VIEW_ANSWER               = {
+const VIEW_ANSWER = {
     0: "Không cho xem kết quả",
     1: "Chỉ cho xem kết quả tổng hợp",
     2: "Cho xem kết quả tổng hợp và chi tiết từng câu khi hoàn thành bài",
     3: "Cho xem kết quả tổng hợp và chi tiết từng câu khi kết thúc kỳ thi"
-}
+};
 
 // Khai báo hằng số trả BC về file KD
 const SUMMARY_REPORT_FILE_ID = '1LwcJ6LqjNXXDwodSiN-LC9dugA7Z64RXjrbYAsBfE8g';
@@ -58,9 +58,14 @@ const ROW_FOLLOW_EXAMS_START = 3;
 
 // Khai báo các cột trong sheet "Theo dõi" (0-based: A=0)
 const COL_FOLLOW_EXAMS = {
-  TEN_TRUONG:  3,  // Cột D: Tên trường → làm tên folder chính
-  KHOI:        7,  // Cột H: Khối (10, 11, 12...) → tạo subfolder "Khối XX"
-  NGAY_THI:    9,  // Cột J: Ngày (lấy ngày đầu tiên) → tạo folder ngày
-  LOAI:        11, // Cột L: Loại → chỉ xử lý khi = "Trường"
-  LINK_FOLDER: 13  // Cột N: Ghi link folder cha vào đây
+    TEN_TRUONG:             3,  // Cột D: Tên trường → làm tên folder chính
+    KHOI:                   7,  // Cột H: Khối (10, 11, 12...) → tạo subfolder "Khối XX"
+    NGAY_THI:               9,  // Cột J: Ngày (lấy ngày đầu tiên) → tạo folder ngày
+    LOAI:                   11, // Cột L: Loại → chỉ xử lý khi = "Trường"
+    LINK_FOLDER:            13, // Cột N: Ghi link folder cha vào đây
+    ID_KY_THI_CAU_HINH:     14, // Cột O: ID kỳ thi cấu hình
+    LINK_ID:                15, // Cột P: Link file ID bài thi
+    NHOM_KD:                19, // Cột T: Tên nhóm kinh doanh nhận thông báo Teams
+    GUI_THONG_TIN_CAU_HINH: 26, // Cột AA: Trạng thái gửi thông tin cấu hình (Chờ gửi / Đã gửi / Gửi lỗi)
+    NOI_DUNG_CAU_HINH_CU:   46  // Cột AU: Lưu nội dung tin nhắn cấu hình đã gửi lần trước để so sánh diff
 };
