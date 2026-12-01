@@ -132,9 +132,7 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
                 const timeCol = colIdx + 3; // Cột C, G, K, O... (1-based) - ô ngày giờ ở dòng 1
 
                 if (timeCol <= lastCol) {
-                    // Dòng 1, cột thứ 3 của khối (C1, G1, K1...): Thời gian (DD/MM/YYYY HH:mm:ss - DD/MM/YYYY HH:mm:ss)
                     sheet.getRange(1, timeCol).setValue(info.timeRange);
-                    // Dòng 2, cột thứ 2 của khối (B2:C2, F2:G2...): ID bài thi
                     sheet.getRange(2, idCol).setValue(info.testId);
                     updatedCount++;
                 }
@@ -152,14 +150,14 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
 }
 
 /**
- * Định dạng nội dung tin nhắn Teams theo mẫu ảnh:
- * - Tiêu đề ngày in đậm: **Ngày DD/MM/YYYY**
- * - Dòng môn in đậm: * **Môn ... (50 phút): từ <font color="#2E9E66">20h00</font> đến <font color="#2E9E66">20h50</font>**
+ * Định dạng nội dung tin nhắn Teams:
+ * - Không in đậm toàn bộ dòng
+ * - Tô xanh lá (#2E9E66) cho mốc giờ bằng thẻ <span style="color:#2E9E66;">
  */
 function formatExamConfigMessage(data, tenKyThi = "") {
     const lines = [];
     const timeColor = "#2E9E66";
-    const formatColoredTime = (timeStr) => `<font color="${timeColor}">${timeStr}</font>`;
+    const formatColoredTime = (timeStr) => `<span style="color:${timeColor};">${timeStr}</span>`;
 
     lines.push(`Em gửi cấu hình thi chính thức ${tenKyThi || 'Thi'} như sau:`);
     lines.push("");
@@ -177,7 +175,7 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 if (parts.length === 3) {
                     const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
                     const formattedDate = Utilities.formatDate(dateObj, tz, "dd/MM/yyyy");
-                    dayHeader = `**Ngày ${formattedDate}**`;
+                    dayHeader = `Ngày ${formattedDate}`;
                 }
             }
 
@@ -189,7 +187,6 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 continue;
             }
 
-            // Xử lý thông tin từng bài thi
             const testsWithMeta = tests.map(t => {
                 let grade = t.grade || t.gradeName || t.khoi || null;
                 const name = (t.testName || t.subject || '').trim();
@@ -208,7 +205,6 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                     grade = `Khối ${grade}`;
                 }
 
-                // Làm sạch tên môn thi
                 let cleanSub = name;
                 if (grade) {
                     const gNum = grade.replace(/\D/g, '');
@@ -218,7 +214,6 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 }
                 cleanSub = cleanSub.replace(/^[\s\-:]+/, '').replace(/^môn\s+/i, '').replace(/^[\s\-:]+/, '').replace(/[\s\-:]+$/, '').trim();
 
-                // Định dạng khung thời gian với màu xanh lá cho mốc giờ
                 let timeRange = '';
                 let sDate = null;
                 if (t.startTime) {
@@ -251,7 +246,6 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 };
             });
 
-            // Sắp xếp bài thi theo thời gian bắt đầu
             testsWithMeta.sort((a, b) => a.timestamp - b.timestamp);
 
             const hasAnyGrade = testsWithMeta.some(t => t.detectedGrade !== null);
@@ -265,7 +259,7 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 }
 
                 for (const [grade, gTests] of Object.entries(gradeGroups)) {
-                    lines.push(`* **${grade}:**`);
+                    lines.push(`* ${grade}:`);
                     const slotGroups = {};
                     for (const gt of gTests) {
                         const slotKey = `${gt.durationMinutes || 0}_${gt.timeRange}`;
@@ -282,7 +276,7 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                         const subjectNames = uniqueSubjects.join('/');
                         const dur = sTests[0].durationMinutes || 0;
                         const tr = sTests[0].timeRange;
-                        lines.push(`    * **Môn ${subjectNames} (${dur} phút): ${tr}**`);
+                        lines.push(`    * Môn ${subjectNames} (${dur} phút): ${tr}`);
                     }
                 }
             } else {
@@ -302,7 +296,7 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                     const subjectNames = uniqueSubjects.join('/');
                     const dur = sTests[0].durationMinutes || 0;
                     const tr = sTests[0].timeRange;
-                    lines.push(`* **Môn ${subjectNames} (${dur} phút): ${tr}**`);
+                    lines.push(`* Môn ${subjectNames} (${dur} phút): ${tr}`);
                 }
             }
 
@@ -310,24 +304,87 @@ function formatExamConfigMessage(data, tenKyThi = "") {
         }
     }
 
-    // Hiển thị chế độ xem đáp án và thông báo giám sát thi
     const viewAnsMap = typeof VIEW_ANSWER !== 'undefined' ? VIEW_ANSWER : {};
     const viewAnsText = viewAnsMap[data.viewAnswer] !== undefined
         ? viewAnsMap[data.viewAnswer]
         : "Không cho xem kết quả";
 
-    lines.push(`**${viewAnsText}, Bật giám sát thi**`);
+    lines.push(`${viewAnsText}, Bật giám sát thi`);
 
     return lines.join('\n');
 }
 
 /**
- * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới.
- * Nếu gửi lại và có dòng thay đổi/mới thêm, gắn đánh dấu **(Cập nhật)** để làm nổi bật điểm khác biệt.
+ * Gỡ bỏ thẻ HTML để lấy text thuần phục vụ so sánh từng từ
  */
+function stripHtmlTags(str) {
+    return String(str || '').replace(/<[^>]+>/g, '');
+}
+
 /**
- * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới.
- * Nếu gửi lại và có dòng thay đổi/mới thêm, tô đỏ (#D9534F) và in đậm toàn bộ dòng đó.
+ * Tạo khóa nhận diện dòng để ghép cặp dòng cũ và dòng mới chính xác
+ * (VD: "Môn Vật Lý", "Ngày", "Kết quả"...)
+ */
+function getLineMatchKey(plainTrimmedLine) {
+    const noBullet = plainTrimmedLine.replace(/^\*\s+/, '').trim();
+    if (noBullet.startsWith('Môn ')) {
+        // Lấy phần tên môn trước dấu mở ngoặc thời lượng: "Môn Vật Lý (50 phút): ..." -> "Môn Vật Lý"
+        const subMatch = noBullet.match(/^(Môn\s+[^(:\n]+)/i);
+        if (subMatch) return subMatch[1].trim().toLowerCase();
+    }
+    if (noBullet.startsWith('Ngày ')) {
+        return 'ngay_thi_header';
+    }
+    if (noBullet.includes('Bật giám sát thi')) {
+        return 'che_do_giam_sat';
+    }
+    return null;
+}
+
+/**
+ * So sánh inline 2 dòng cùng đối tượng (VD cùng Môn Vật Lý):
+ * Giữ nguyên phần giống nhau, gạch ngang từ/giờ cũ (<s>11h08</s>) và tô đỏ từ/giờ mới (<span style="color:#D9534F;">11h00</span>).
+ */
+function buildInlineWordDiff(oldLine, newLine, redColor, greenColor) {
+    const leadingSpaces = newLine.match(/^\s*/)[0];
+    const oldPlain = stripHtmlTags(oldLine).trim();
+    const newPlain = stripHtmlTags(newLine).trim();
+
+    const oldHasBullet = /^\*\s+/.test(oldPlain);
+    const newHasBullet = /^\*\s+/.test(newPlain);
+    const bulletPrefix = newHasBullet ? '* ' : '';
+
+    const oldBody = oldHasBullet ? oldPlain.replace(/^\*\s+/, '') : oldPlain;
+    const newBody = newHasBullet ? newPlain.replace(/^\*\s+/, '') : newPlain;
+
+    const oldTokens = oldBody.split(/\s+/);
+    const newTokens = newBody.split(/\s+/);
+
+    // Nếu số lượng từ khớp nhau (VD đổi giờ 11h08 -> 11h00, 11h58 -> 11h50 hoặc đổi thời lượng 50 -> 45)
+    if (oldTokens.length === newTokens.length) {
+        const mergedTokens = newTokens.map((nTok, idx) => {
+            const oTok = oldTokens[idx];
+            if (oTok === nTok) {
+                // Giữ màu xanh lá nếu là mốc giờ không đổi
+                if (/^\d{1,2}h\d{2}$/.test(nTok)) {
+                    return `<span style="color:${greenColor};">${nTok}</span>`;
+                }
+                return nTok;
+            }
+            // Phần thay đổi: gạch ngang giá trị cũ + tô đỏ giá trị mới
+            return `<s>${oTok}</s> <span style="color:${redColor};">${nTok}</span>`;
+        });
+        return `${leadingSpaces}${bulletPrefix}${mergedTokens.join(' ')}`;
+    }
+
+    // Trường hợp thay đổi cấu trúc câu (VD đổi câu chế độ xem kết quả): gạch ngang câu cũ + tô đỏ câu mới
+    return `${leadingSpaces}${bulletPrefix}<s>${oldBody}</s> <span style="color:${redColor};">${newBody}</span>`;
+}
+
+/**
+ * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới:
+ * - Gạch ngang giá trị cũ bị sửa và tô đỏ giá trị mới ngay bên cạnh.
+ * - Tô đỏ toàn bộ dòng nếu là môn/ngày mới thêm vào.
  */
 function highlightDiffConfigMessage(oldMessage, newMessage) {
     const cleanOld = String(oldMessage || '').trim();
@@ -337,35 +394,58 @@ function highlightDiffConfigMessage(oldMessage, newMessage) {
         return cleanNew;
     }
 
-    const oldLinesSet = new Set(
-        cleanOld.split('\n').map(line => line.trim()).filter(line => line.length > 0)
-    );
-
     const redColor = "#D9534F";
+    const greenColor = "#2E9E66";
+
+    const oldLines = cleanOld.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+    const oldExactSet = new Set(oldLines);
+
+    // Gom nhóm các dòng cũ theo khóa nhận diện (tên môn, tiêu đề ngày, chế độ giám sát...)
+    const oldByKey = {};
+    oldLines.forEach((oLine, idx) => {
+        const plain = stripHtmlTags(oLine);
+        const key = getLineMatchKey(plain);
+        if (key) {
+            if (!oldByKey[key]) oldByKey[key] = [];
+            oldByKey[key].push({ line: oLine, used: false, index: idx });
+        }
+    });
+
     const newLines = cleanNew.split('\n');
+    const resultLines = newLines.map(nLine => {
+        const trimmed = nLine.trim();
+        if (!trimmed) return nLine;
 
-    const resultLines = newLines.map(line => {
-        const trimmed = line.trim();
-        if (!trimmed) return line;
-
-        // Nếu dòng này khác với bản cũ -> tô đỏ và in đậm toàn bộ nội dung dòng
-        if (!oldLinesSet.has(trimmed)) {
-            const leadingSpaces = line.match(/^\s*/)[0];
-            // Đổi màu xanh của giờ (nếu có) sang màu đỏ để đồng nhất cả dòng
-            const unifiedContent = trimmed.replace(/color="#[0-9A-Fa-f]{6}"/g, `color="${redColor}"`);
-
-            // Giữ nguyên dấu đầu dòng (* ) của danh sách để không mất format bullet của Teams
-            const bulletMatch = unifiedContent.match(/^(\*\s+)(.+)$/);
-            if (bulletMatch) {
-                const body = bulletMatch[2].replace(/^\*\*|\*\*$/g, '');
-                return `${leadingSpaces}${bulletMatch[1]}<font color="${redColor}"><b>${body}</b></font>`;
+        // 1. Dòng giữ nguyên 100% so với bản cũ -> giữ nguyên (giờ vẫn màu xanh lá)
+        if (oldExactSet.has(trimmed)) {
+            const plain = stripHtmlTags(trimmed);
+            const key = getLineMatchKey(plain);
+            if (key && oldByKey[key]) {
+                const found = oldByKey[key].find(item => item.line === trimmed && !item.used);
+                if (found) found.used = true;
             }
-
-            const body = unifiedContent.replace(/^\*\*|\*\*$/g, '');
-            return `${leadingSpaces}<font color="${redColor}"><b>${body}</b></font>`;
+            return nLine;
         }
 
-        return line;
+        // 2. Dòng có thay đổi: tìm dòng cũ tương ứng (cùng tên môn / ngày / chế độ) để so sánh từng từ
+        const plainNew = stripHtmlTags(trimmed);
+        const key = getLineMatchKey(plainNew);
+
+        if (key && oldByKey[key]) {
+            const candidate = oldByKey[key].find(item => !item.used && !oldExactSet.has(item.line) && newLines.every(nl => nl.trim() !== item.line));
+            if (candidate) {
+                candidate.used = true;
+                return buildInlineWordDiff(candidate.line, nLine, redColor, greenColor);
+            }
+        }
+
+        // 3. Dòng mới hoàn toàn (môn mới thêm vào) -> tô đỏ toàn bộ nội dung dòng
+        const leadingSpaces = nLine.match(/^\s*/)[0];
+        const bulletMatch = plainNew.match(/^(\*\s+)(.+)$/);
+        if (bulletMatch) {
+            return `${leadingSpaces}${bulletMatch[1]}<span style="color:${redColor};">${bulletMatch[2]}</span>`;
+        }
+        return `${leadingSpaces}<span style="color:${redColor};">${plainNew}</span>`;
     });
 
     return resultLines.join('\n');
@@ -451,37 +531,28 @@ function processFollowExamConfigRow(sheet, rowIndex) {
     const oldConfigMessage = String(rowData[COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU] || '').trim();
 
     try {
-        // 1. Kiểm tra ID kỳ thi cấu hình (cột O)
         if (!examId) {
             const msgMissing = `Dòng ${rowIndex}: Cột O (ID kỳ thi cấu hình) đang trống. Vui lòng nhập ID kỳ thi trước khi chọn "Chờ gửi"!`;
             ss.toast(msgMissing, "Thiếu thông tin", 8);
             try {
                 SpreadsheetApp.getUi().alert(msgMissing);
-            } catch (uiErr) {
-                // Bỏ qua nếu chạy ở ngữ cảnh không mở UI
-            }
+            } catch (uiErr) {}
             throw new Error(msgMissing);
         }
 
         ss.toast(`Đang lấy dữ liệu cấu hình cho kỳ thi ${examId}...`, "Đang xử lý", 5);
 
-        // 2. Lấy dữ liệu cấu hình từ API
         const examData = getExamConfigData(examId);
 
-        // 3. Ghi thông tin thời gian (cột C, G, K, O...) & ID bài thi (cột B, F, J, N...) vào file ở cột P
         writeExamConfigToTargetFile(linkFileId, examData, khoi);
 
-        // 4. Tạo nội dung tin nhắn cấu hình
         const examName = (examData.examName && String(examData.examName).trim()) ? String(examData.examName).trim() : "Thi";
         const rawNewMessage = formatExamConfigMessage(examData, examName);
 
-        // 5. So sánh với nội dung cũ ở cột AU và đánh dấu phần thay đổi (nếu có)
         const messageToSend = highlightDiffConfigMessage(oldConfigMessage, rawNewMessage);
 
-        // 6. Gửi thông báo đến nhóm Teams ở cột T
         sendTeamMessage(messageToSend, "", nhomBcKd);
 
-        // 7. Lưu nội dung cấu hình gốc mới nhất vào cột AU và cập nhật trạng thái "Đã gửi" ở cột AA
         sheet.getRange(rowIndex, COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU + 1).setValue(rawNewMessage);
         sheet.getRange(rowIndex, COL_FOLLOW_EXAMS.GUI_THONG_TIN_CAU_HINH + 1).setValue("Đã gửi");
         SpreadsheetApp.flush();
