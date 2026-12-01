@@ -9,11 +9,12 @@ const ID_FOLDER_REPORT_DOWNLOAD_MANAGER = '1HoWAKZ9eL9TxhNT4UC2jIc5OX_td9AA1';
 const ID_FOLDER_SBD = '1jP5wzZC6hH3AoESmpOolPnBUrqr4ddcu';
 const ID_FOLDER_ACC = '1VxcMpzlMxH-CHTDycZliT0dQUs53dOTb';
 const WEBHOOK_URL = "https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA";
-const TEAMS_TARGET_GROUP_NAME = 'Cấu hình, check view đề trường/sở';
-// const TEAMS_TARGET_GROUP_NAME = 'TEST BOT';
+// const TEAMS_TARGET_GROUP_NAME = 'Cấu hình, check view đề trường/sở';
+const TEAMS_TARGET_GROUP_NAME = 'TEST BOT';
 // const TEAMS_TARGET_GROUP_NAME = 'Tool Data';
-const EXAM_MANAGER_FILE_ID = '10YvLkba7Q3a4vV474pwo7kY3TRLbbCIkcKhPufj5DCw';
-const EXAM_MANAGER_SHEET_ID = '1059432895';
+// const EXAM_MANAGER_FILE_ID = '10YvLkba7Q3a4vV474pwo7kY3TRLbbCIkcKhPufj5DCw'; // sheet product
+const EXAM_MANAGER_FILE_ID  = '1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs';   // sheet test
+const EXAM_MANAGER_SHEET_ID = '1059432895';                               // id của file "1.1 Chi tiết kì thi"
 const TEAMS_EMAIL_RECIVER_ERROR_MESSAGE = 'thambt@edmicro.vn';
 const TEMPLATE_FILE_DOWNLOAD_REPORT = '17H-wuo0tuljPpHZeSn3_iqaY47d7Xt-AmV46wP6jxvk';
 const TEMPLATE_SHEET_DOWNLOAD_REPORT = '0';
@@ -32,6 +33,14 @@ const TIENG_ANH_SHEET_NAME = 'Tiếng Anh';
 const KHOA_HOC_GID = '701293528';
 const SUMMARY_GID = '433707677';
 const STATISTICS_GID = '1464445360';
+
+const WEBHOOK_GET_DATA_CAU_HINH = 'https://ipwfffxqwylcwptojhw4bz5aui0hdjbs.lambda-url.ap-southeast-1.on.aws/exams'; // api lấy cấu hình của kỳ thi
+const VIEW_ANSWER               = {
+    0: "Không cho xem kết quả",
+    1: "Chỉ cho xem kết quả tổng hợp",
+    2: "Cho xem kết quả tổng hợp và chi tiết từng câu khi hoàn thành bài",
+    3: "Cho xem kết quả tổng hợp và chi tiết từng câu khi kết thúc kỳ thi"
+}
 
 // Khai báo hằng số trả BC về file KD
 const SUMMARY_REPORT_FILE_ID = '1LwcJ6LqjNXXDwodSiN-LC9dugA7Z64RXjrbYAsBfE8g';

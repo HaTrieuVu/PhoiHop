@@ -1,7 +1,7 @@
 // Thêm menu
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('Menu')
+    .createMenu('⚙️ Menu')
     .addItem('Upload File TK & SBD - BC Trường', 'showUploadFileForm')
     .addItem('Edit Report', 'showEditReportForm')
     .addItem('Chuyển dữ liệu thi', 'sendInfoTracking')
@@ -21,8 +21,10 @@ function sendTeamMessage(message, email = "", groupName = "", mention = [], maxR
         "text": message,
         "title": "webhook send",
         "type": "mrkdwn",
-        "toEmail": email,
-        "toGroupChat": groupName,
+        // "toEmail": email,
+        "toEmail": 'hatv@edmicro.vn',
+        // "toGroupChat": groupName,
+        "toGroupChat": 'TEST BOT',
         "atMention": mention
       };
 
