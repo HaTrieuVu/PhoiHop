@@ -1,5 +1,4 @@
 /**
- * hàm xử lý khi chọn "Chờ gửi" để: Lấy cấu hình, gửi cấu hình
  * Gọi webhook lấy cấu hình kỳ thi theo examId
  */
 function getExamConfigData(examId) {
@@ -40,7 +39,6 @@ function extractSpreadsheetId(urlOrId) {
     if (match && match[1]) {
         return match[1];
     }
-    // Trường hợp truyền thẳng ID
     if (/^[a-zA-Z0-9-_]{20,}$/.test(str)) {
         return str;
     }
@@ -63,7 +61,8 @@ function normalizeSubjectCode(code) {
 }
 
 /**
- * Ghi thời gian thi (dòng 1) và ID bài thi (dòng 2) vào file ở cột P
+ * Ghi thời gian thi vào cột thứ 3 của khối (C1, G1, K1, O1...) ở dòng 1
+ * và ID bài thi vào ô gộp (B2:C2, F2:G2, J2:K2...) ở dòng 2.
  */
 function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
     const fileId = extractSpreadsheetId(fileLinkOrId);
@@ -71,7 +70,6 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
         throw new Error("Cột P (Link ID) trống hoặc không đúng định dạng link Google Sheet.");
     }
 
-    // Gom danh sách bài thi theo mã môn chuẩn hóa từ dữ liệu API
     const subjectMap = {};
     const tz = "GMT+7";
 
@@ -104,7 +102,6 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
     const targetSs = SpreadsheetApp.openById(fileId);
     const sheets = targetSs.getSheets();
 
-    // Ưu tiên tìm sheet khớp với cột Khối (VD: "Khối 12") nếu có
     let targetSheets = sheets;
     if (khoiHint) {
         const khoiNum = String(khoiHint).replace(/\D/g, '');
@@ -120,9 +117,8 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
 
     for (const sheet of targetSheets) {
         const lastCol = sheet.getLastColumn();
-        if (lastCol < 2) continue;
+        if (lastCol < 3) continue;
 
-        // Đọc toàn bộ dòng 1 để tìm các ô chứa mã môn
         const row1Values = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
         for (let colIdx = 0; colIdx < row1Values.length; colIdx++) {
@@ -132,13 +128,14 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
             const normCellSub = normalizeSubjectCode(cellVal);
             if (subjectMap[normCellSub]) {
                 const info = subjectMap[normCellSub];
-                const valueCol = colIdx + 2; // Cột kế bên mã môn (1-based)
+                const idCol = colIdx + 2;   // Cột B, F, J, N... (1-based) - ô đầu vùng gộp ID bài thi ở dòng 2
+                const timeCol = colIdx + 3; // Cột C, G, K, O... (1-based) - ô ngày giờ ở dòng 1
 
-                if (valueCol <= lastCol) {
-                    // Dòng 1: Thời gian (DD/MM/YYYY HH:mm:ss - DD/MM/YYYY HH:mm:ss)
-                    sheet.getRange(1, valueCol).setValue(info.timeRange);
-                    // Dòng 2: ID bài thi
-                    sheet.getRange(2, valueCol).setValue(info.testId);
+                if (timeCol <= lastCol) {
+                    // Dòng 1, cột thứ 3 của khối (C1, G1, K1...): Thời gian (DD/MM/YYYY HH:mm:ss - DD/MM/YYYY HH:mm:ss)
+                    sheet.getRange(1, timeCol).setValue(info.timeRange);
+                    // Dòng 2, cột thứ 2 của khối (B2:C2, F2:G2...): ID bài thi
+                    sheet.getRange(2, idCol).setValue(info.testId);
                     updatedCount++;
                 }
             }
@@ -155,13 +152,18 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
 }
 
 /**
- * Định dạng nội dung tin nhắn Teams theo mẫu
+ * Định dạng nội dung tin nhắn Teams theo mẫu ảnh:
+ * - Tiêu đề ngày in đậm: **Ngày DD/MM/YYYY**
+ * - Dòng môn in đậm: * **Môn ... (50 phút): từ <font color="#2E9E66">20h00</font> đến <font color="#2E9E66">20h50</font>**
  */
 function formatExamConfigMessage(data, tenKyThi = "") {
     const lines = [];
-    lines.push(`Em gửi cấu hình thi chính thức ${tenKyThi || 'Thi'} như sau:`);
+    const timeColor = "#2E9E66";
+    const formatColoredTime = (timeStr) => `<font color="${timeColor}">${timeStr}</font>`;
 
-    const dayOfWeekNames = ["Chủ nhật", "Thứ hai", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
+    lines.push(`Em gửi cấu hình thi chính thức ${tenKyThi || 'Thi'} như sau:`);
+    lines.push("");
+
     const tz = "GMT+7";
 
     if (Array.isArray(data.examDates)) {
@@ -174,24 +176,24 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 const parts = rawDate.split('-').map(Number);
                 if (parts.length === 3) {
                     const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
-                    const dayName = dayOfWeekNames[dateObj.getDay()];
                     const formattedDate = Utilities.formatDate(dateObj, tz, "dd/MM/yyyy");
-                    dayHeader = tests.length > 0 ? `* ${dayName}, ngày ${formattedDate}` : `${dayName}, ngày ${formattedDate}`;
+                    dayHeader = `**Ngày ${formattedDate}**`;
                 }
             }
 
+            if (dayHeader) {
+                lines.push(dayHeader);
+            }
             if (tests.length === 0) {
-                if (dayHeader) lines.push(dayHeader);
+                lines.push("");
                 continue;
             }
-            lines.push(dayHeader);
 
             // Xử lý thông tin từng bài thi
             const testsWithMeta = tests.map(t => {
                 let grade = t.grade || t.gradeName || t.khoi || null;
                 const name = (t.testName || t.subject || '').trim();
 
-                // Nhận diện khối lớp nếu có trong tên bài thi
                 if (!grade) {
                     const match = name.match(/(?:khối|lớp|k)\s*(\d{1,2})/i);
                     if (match) {
@@ -216,7 +218,7 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 }
                 cleanSub = cleanSub.replace(/^[\s\-:]+/, '').replace(/^môn\s+/i, '').replace(/^[\s\-:]+/, '').replace(/[\s\-:]+$/, '').trim();
 
-                // Định dạng khung thời gian từ startTime và endTime / durationMinutes
+                // Định dạng khung thời gian với màu xanh lá cho mốc giờ
                 let timeRange = '';
                 let sDate = null;
                 if (t.startTime) {
@@ -227,7 +229,6 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                     if (t.endTime) {
                         const eDate = new Date(t.endTime);
                         const diffMs = eDate.getTime() - sDate.getTime();
-                        // Nếu endTime trong vòng 24 giờ kể từ lúc bắt đầu
                         if (diffMs > 0 && diffMs <= 24 * 3600 * 1000) {
                             eStr = Utilities.formatDate(eDate, tz, "HH'h'mm");
                         }
@@ -236,7 +237,9 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                         const calcEndDate = new Date(sDate.getTime() + t.durationMinutes * 60000);
                         eStr = Utilities.formatDate(calcEndDate, tz, "HH'h'mm");
                     }
-                    timeRange = eStr ? `từ ${sStr} đến ${eStr}` : `từ ${sStr}`;
+                    timeRange = eStr
+                        ? `từ ${formatColoredTime(sStr)} đến ${formatColoredTime(eStr)}`
+                        : `từ ${formatColoredTime(sStr)}`;
                 }
 
                 return {
@@ -254,7 +257,6 @@ function formatExamConfigMessage(data, tenKyThi = "") {
             const hasAnyGrade = testsWithMeta.some(t => t.detectedGrade !== null);
 
             if (hasAnyGrade) {
-                // Nhóm theo khối
                 const gradeGroups = {};
                 for (const t of testsWithMeta) {
                     const g = t.detectedGrade || "Chung";
@@ -263,8 +265,7 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                 }
 
                 for (const [grade, gTests] of Object.entries(gradeGroups)) {
-                    lines.push(`    - ${grade}:`);
-                    // Nhóm các bài thi cùng ca / cùng thời gian
+                    lines.push(`* **${grade}:**`);
                     const slotGroups = {};
                     for (const gt of gTests) {
                         const slotKey = `${gt.durationMinutes || 0}_${gt.timeRange}`;
@@ -281,11 +282,10 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                         const subjectNames = uniqueSubjects.join('/');
                         const dur = sTests[0].durationMinutes || 0;
                         const tr = sTests[0].timeRange;
-                        lines.push(`        - Môn ${subjectNames} (${dur} phút): ${tr}`);
+                        lines.push(`    * **Môn ${subjectNames} (${dur} phút): ${tr}**`);
                     }
                 }
             } else {
-                // Không có khối: in trực tiếp môn thi
                 const slotGroups = {};
                 for (const t of testsWithMeta) {
                     const slotKey = `${t.durationMinutes || 0}_${t.timeRange}`;
@@ -302,9 +302,11 @@ function formatExamConfigMessage(data, tenKyThi = "") {
                     const subjectNames = uniqueSubjects.join('/');
                     const dur = sTests[0].durationMinutes || 0;
                     const tr = sTests[0].timeRange;
-                    lines.push(`    - Môn ${subjectNames} (${dur} phút): ${tr}`);
+                    lines.push(`* **Môn ${subjectNames} (${dur} phút): ${tr}**`);
                 }
             }
+
+            lines.push("");
         }
     }
 
@@ -314,21 +316,23 @@ function formatExamConfigMessage(data, tenKyThi = "") {
         ? viewAnsMap[data.viewAnswer]
         : "Không cho xem kết quả";
 
-    lines.push("");
-    lines.push(`${viewAnsText}, Bật giám sát thi`);
+    lines.push(`**${viewAnsText}, Bật giám sát thi**`);
 
     return lines.join('\n');
 }
 
 /**
  * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới.
- * Nếu có dòng thông tin khác biệt hoặc mới bổ sung, thực hiện bôi đậm (**...**) theo chuẩn Markdown Teams.
+ * Nếu gửi lại và có dòng thay đổi/mới thêm, gắn đánh dấu **(Cập nhật)** để làm nổi bật điểm khác biệt.
+ */
+/**
+ * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới.
+ * Nếu gửi lại và có dòng thay đổi/mới thêm, tô đỏ (#D9534F) và in đậm toàn bộ dòng đó.
  */
 function highlightDiffConfigMessage(oldMessage, newMessage) {
     const cleanOld = String(oldMessage || '').trim();
     const cleanNew = String(newMessage || '').trim();
 
-    // Lần đầu gửi (cột AU chưa có dữ liệu) -> không bôi đậm
     if (!cleanOld) {
         return cleanNew;
     }
@@ -337,20 +341,28 @@ function highlightDiffConfigMessage(oldMessage, newMessage) {
         cleanOld.split('\n').map(line => line.trim()).filter(line => line.length > 0)
     );
 
+    const redColor = "#D9534F";
     const newLines = cleanNew.split('\n');
+
     const resultLines = newLines.map(line => {
         const trimmed = line.trim();
         if (!trimmed) return line;
 
-        // Nếu dòng này không tồn tại y hệt trong bản cũ -> có sự thay đổi -> bôi đậm nội dung
+        // Nếu dòng này khác với bản cũ -> tô đỏ và in đậm toàn bộ nội dung dòng
         if (!oldLinesSet.has(trimmed)) {
             const leadingSpaces = line.match(/^\s*/)[0];
-            // Giữ nguyên ký tự đầu dòng danh sách (* hoặc -) nếu có để không phá vỡ format bullet của Teams
-            const bulletMatch = trimmed.match(/^([*\-]\s+)(.+)$/);
+            // Đổi màu xanh của giờ (nếu có) sang màu đỏ để đồng nhất cả dòng
+            const unifiedContent = trimmed.replace(/color="#[0-9A-Fa-f]{6}"/g, `color="${redColor}"`);
+
+            // Giữ nguyên dấu đầu dòng (* ) của danh sách để không mất format bullet của Teams
+            const bulletMatch = unifiedContent.match(/^(\*\s+)(.+)$/);
             if (bulletMatch) {
-                return `${leadingSpaces}${bulletMatch[1]}**${bulletMatch[2]}**`;
+                const body = bulletMatch[2].replace(/^\*\*|\*\*$/g, '');
+                return `${leadingSpaces}${bulletMatch[1]}<font color="${redColor}"><b>${body}</b></font>`;
             }
-            return `${leadingSpaces}**${trimmed}**`;
+
+            const body = unifiedContent.replace(/^\*\*|\*\*$/g, '');
+            return `${leadingSpaces}<font color="${redColor}"><b>${body}</b></font>`;
         }
 
         return line;
@@ -456,14 +468,14 @@ function processFollowExamConfigRow(sheet, rowIndex) {
         // 2. Lấy dữ liệu cấu hình từ API
         const examData = getExamConfigData(examId);
 
-        // 3. Ghi thông tin thời gian & ID bài thi vào file ở cột P (dòng 1 & dòng 2)
+        // 3. Ghi thông tin thời gian (cột C, G, K, O...) & ID bài thi (cột B, F, J, N...) vào file ở cột P
         writeExamConfigToTargetFile(linkFileId, examData, khoi);
 
-        // 4. Tạo nội dung tin nhắn cấu hình (examName mặc định là "Thi" nếu API chưa trả về)
+        // 4. Tạo nội dung tin nhắn cấu hình
         const examName = (examData.examName && String(examData.examName).trim()) ? String(examData.examName).trim() : "Thi";
         const rawNewMessage = formatExamConfigMessage(examData, examName);
 
-        // 5. So sánh với nội dung cũ ở cột AU và bôi đậm phần thay đổi (nếu có)
+        // 5. So sánh với nội dung cũ ở cột AU và đánh dấu phần thay đổi (nếu có)
         const messageToSend = highlightDiffConfigMessage(oldConfigMessage, rawNewMessage);
 
         // 6. Gửi thông báo đến nhóm Teams ở cột T
