@@ -323,17 +323,21 @@ function stripHtmlTags(str) {
 
 /**
  * Tạo khóa nhận diện dòng để ghép cặp dòng cũ và dòng mới chính xác
- * (VD: "Môn Vật Lý", "Ngày", "Kết quả"...)
+ * (VD: "mon_vật lý", "ngay_ngày 27/11/2026", "che_do_giam_sat"...)
  */
 function getLineMatchKey(plainTrimmedLine) {
     const noBullet = plainTrimmedLine.replace(/^\*\s+/, '').trim();
     if (noBullet.startsWith('Môn ')) {
-        // Lấy phần tên môn trước dấu mở ngoặc thời lượng: "Môn Vật Lý (50 phút): ..." -> "Môn Vật Lý"
-        const subMatch = noBullet.match(/^(Môn\s+[^(:\n]+)/i);
-        if (subMatch) return subMatch[1].trim().toLowerCase();
+        const subMatch = noBullet.match(/^Môn\s+([^(:\n]+)/i);
+        if (subMatch) {
+            return 'mon_' + subMatch[1].trim().toLowerCase();
+        }
     }
     if (noBullet.startsWith('Ngày ')) {
-        return 'ngay_thi_header';
+        return 'ngay_' + noBullet.toLowerCase();
+    }
+    if (noBullet.startsWith('Khối ')) {
+        return 'khoi_' + noBullet.toLowerCase();
     }
     if (noBullet.includes('Bật giám sát thi')) {
         return 'che_do_giam_sat';
@@ -342,8 +346,72 @@ function getLineMatchKey(plainTrimmedLine) {
 }
 
 /**
- * So sánh inline 2 dòng cùng đối tượng (VD cùng Môn Vật Lý):
- * Giữ nguyên phần giống nhau, gạch ngang từ/giờ cũ (<s>11h08</s>) và tô đỏ từ/giờ mới (<span style="color:#D9534F;">11h00</span>).
+ * So sánh từng từ (Word-level LCS Diff) giữa 2 chuỗi văn bản thuần:
+ * - Từ giống nhau: giữ nguyên (nếu là mốc giờ thì giữ màu xanh lá #2E9E66).
+ * - Từ cũ bị thay đổi: gạch ngang bằng thẻ <del>...</del>.
+ * - Từ mới thay thế: tô đỏ bằng <span style="color:#D9534F;">...</span>.
+ */
+function diffWordsInline(oldText, newText, redColor, greenColor) {
+    const oldTokens = oldText.trim().split(/\s+/);
+    const newTokens = newText.trim().split(/\s+/);
+
+    const m = oldTokens.length;
+    const n = newTokens.length;
+
+    const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+    for (let i = m - 1; i >= 0; i--) {
+        for (let j = n - 1; j >= 0; j--) {
+            if (oldTokens[i] === newTokens[j]) {
+                dp[i][j] = 1 + dp[i + 1][j + 1];
+            } else {
+                dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+            }
+        }
+    }
+
+    const resultParts = [];
+    let i = 0;
+    let j = 0;
+
+    while (i < m || j < n) {
+        if (i < m && j < n && oldTokens[i] === newTokens[j]) {
+            const tok = newTokens[j];
+            if (/^\d{1,2}h\d{2}$/.test(tok)) {
+                resultParts.push(`<span style="color:${greenColor};">${tok}</span>`);
+            } else {
+                resultParts.push(tok);
+            }
+            i++;
+            j++;
+        } else {
+            const removed = [];
+            const added = [];
+
+            while (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1])) {
+                if (j < n && oldTokens[i] === newTokens[j]) break;
+                removed.push(oldTokens[i]);
+                i++;
+            }
+            while (j < n && (i >= m || dp[i][j + 1] > dp[i + 1][j])) {
+                if (i < m && oldTokens[i] === newTokens[j]) break;
+                added.push(newTokens[j]);
+                j++;
+            }
+
+            if (removed.length > 0) {
+                resultParts.push(`<del>${removed.join(' ')}</del>`);
+            }
+            if (added.length > 0) {
+                resultParts.push(`<span style="color:${redColor};">${added.join(' ')}</span>`);
+            }
+        }
+    }
+
+    return resultParts.join(' ');
+}
+
+/**
+ * Xây dựng dòng đã highlight diff giữa dòng cũ và dòng mới
  */
 function buildInlineWordDiff(oldLine, newLine, redColor, greenColor) {
     const leadingSpaces = newLine.match(/^\s*/)[0];
@@ -357,34 +425,14 @@ function buildInlineWordDiff(oldLine, newLine, redColor, greenColor) {
     const oldBody = oldHasBullet ? oldPlain.replace(/^\*\s+/, '') : oldPlain;
     const newBody = newHasBullet ? newPlain.replace(/^\*\s+/, '') : newPlain;
 
-    const oldTokens = oldBody.split(/\s+/);
-    const newTokens = newBody.split(/\s+/);
-
-    // Nếu số lượng từ khớp nhau (VD đổi giờ 11h08 -> 11h00, 11h58 -> 11h50 hoặc đổi thời lượng 50 -> 45)
-    if (oldTokens.length === newTokens.length) {
-        const mergedTokens = newTokens.map((nTok, idx) => {
-            const oTok = oldTokens[idx];
-            if (oTok === nTok) {
-                // Giữ màu xanh lá nếu là mốc giờ không đổi
-                if (/^\d{1,2}h\d{2}$/.test(nTok)) {
-                    return `<span style="color:${greenColor};">${nTok}</span>`;
-                }
-                return nTok;
-            }
-            // Phần thay đổi: gạch ngang giá trị cũ + tô đỏ giá trị mới
-            return `<s>${oTok}</s> <span style="color:${redColor};">${nTok}</span>`;
-        });
-        return `${leadingSpaces}${bulletPrefix}${mergedTokens.join(' ')}`;
-    }
-
-    // Trường hợp thay đổi cấu trúc câu (VD đổi câu chế độ xem kết quả): gạch ngang câu cũ + tô đỏ câu mới
-    return `${leadingSpaces}${bulletPrefix}<s>${oldBody}</s> <span style="color:${redColor};">${newBody}</span>`;
+    const diffBody = diffWordsInline(oldBody, newBody, redColor, greenColor);
+    return `${leadingSpaces}${bulletPrefix}${diffBody}`;
 }
 
 /**
  * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới:
- * - Gạch ngang giá trị cũ bị sửa và tô đỏ giá trị mới ngay bên cạnh.
- * - Tô đỏ toàn bộ dòng nếu là môn/ngày mới thêm vào.
+ * - Chỉ phần từ/mốc giờ nào thay đổi mới bị gạch ngang giá trị cũ (<del>) và tô đỏ giá trị mới.
+ * - Các dòng không đổi giữ nguyên định dạng ban đầu.
  */
 function highlightDiffConfigMessage(oldMessage, newMessage) {
     const cleanOld = String(oldMessage || '').trim();
@@ -398,48 +446,64 @@ function highlightDiffConfigMessage(oldMessage, newMessage) {
     const greenColor = "#2E9E66";
 
     const oldLines = cleanOld.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    const oldExactSet = new Set(oldLines);
+    const newLines = cleanNew.split('\n');
+    const newTrimmedSet = new Set(newLines.map(l => l.trim()).filter(l => l.length > 0));
 
-    // Gom nhóm các dòng cũ theo khóa nhận diện (tên môn, tiêu đề ngày, chế độ giám sát...)
-    const oldByKey = {};
-    oldLines.forEach((oLine, idx) => {
+    const oldEntries = oldLines.map((oLine, idx) => {
         const plain = stripHtmlTags(oLine);
-        const key = getLineMatchKey(plain);
-        if (key) {
-            if (!oldByKey[key]) oldByKey[key] = [];
-            oldByKey[key].push({ line: oLine, used: false, index: idx });
+        return {
+            line: oLine,
+            plain: plain,
+            key: getLineMatchKey(plain),
+            used: false,
+            index: idx
+        };
+    });
+
+    newLines.forEach(nLine => {
+        const trimmed = nLine.trim();
+        if (!trimmed) return;
+        const exactMatch = oldEntries.find(item => !item.used && item.line === trimmed);
+        if (exactMatch) {
+            exactMatch.used = true;
         }
     });
 
-    const newLines = cleanNew.split('\n');
     const resultLines = newLines.map(nLine => {
         const trimmed = nLine.trim();
         if (!trimmed) return nLine;
 
-        // 1. Dòng giữ nguyên 100% so với bản cũ -> giữ nguyên (giờ vẫn màu xanh lá)
-        if (oldExactSet.has(trimmed)) {
-            const plain = stripHtmlTags(trimmed);
-            const key = getLineMatchKey(plain);
-            if (key && oldByKey[key]) {
-                const found = oldByKey[key].find(item => item.line === trimmed && !item.used);
-                if (found) found.used = true;
-            }
+        // 1. Dòng không có bất kỳ thay đổi nào -> giữ nguyên
+        if (oldLines.includes(trimmed)) {
             return nLine;
         }
 
-        // 2. Dòng có thay đổi: tìm dòng cũ tương ứng (cùng tên môn / ngày / chế độ) để so sánh từng từ
+        // 2. Dòng có sự thay đổi: tìm dòng cũ cùng môn / cùng loại chưa được dùng
         const plainNew = stripHtmlTags(trimmed);
-        const key = getLineMatchKey(plainNew);
+        const keyNew = getLineMatchKey(plainNew);
 
-        if (key && oldByKey[key]) {
-            const candidate = oldByKey[key].find(item => !item.used && !oldExactSet.has(item.line) && newLines.every(nl => nl.trim() !== item.line));
-            if (candidate) {
-                candidate.used = true;
-                return buildInlineWordDiff(candidate.line, nLine, redColor, greenColor);
+        if (keyNew) {
+            const matchedOld = oldEntries.find(
+                item => !item.used && item.key === keyNew && !newTrimmedSet.has(item.line)
+            );
+            if (matchedOld) {
+                matchedOld.used = true;
+                return buildInlineWordDiff(matchedOld.line, nLine, redColor, greenColor);
             }
         }
 
-        // 3. Dòng mới hoàn toàn (môn mới thêm vào) -> tô đỏ toàn bộ nội dung dòng
+        // 3. Trường hợp dòng ngày thi bị đổi ngày (VD: Ngày 27/11/2026 -> Ngày 28/11/2026)
+        if (plainNew.startsWith('Ngày ')) {
+            const matchedOldDay = oldEntries.find(
+                item => !item.used && item.plain.startsWith('Ngày ') && !newTrimmedSet.has(item.line)
+            );
+            if (matchedOldDay) {
+                matchedOldDay.used = true;
+                return buildInlineWordDiff(matchedOldDay.line, nLine, redColor, greenColor);
+            }
+        }
+
+        // 4. Dòng môn mới hoàn toàn được thêm vào -> tô đỏ phần nội dung mới
         const leadingSpaces = nLine.match(/^\s*/)[0];
         const bulletMatch = plainNew.match(/^(\*\s+)(.+)$/);
         if (bulletMatch) {
