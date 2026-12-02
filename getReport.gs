@@ -14,7 +14,7 @@ function getReport() {
   const fileName = spreadsheet.getName();
   const sheetName = sourceSheet.getName();
 
-  // Lấy dữ liệu từ A2:AF
+  // Lấy dữ liệu từ A2:AK (37 cột, đủ đến cột AK - index 36)
   const lastRow = sourceSheet.getLastRow();
   if (lastRow < 2) return;
 
@@ -22,10 +22,10 @@ function getReport() {
 
   const now = new Date();
   const sourceData = rawData.filter(row => 
-    row[1] !== '' &&                                  // cột B
-    row[17] instanceof Date && row[17] <= now &&      // cột R
-    String(row[24]).trim().toLowerCase() === 'chờ' && // cột Y
-    row[33] === ''                                    // cột AH
+    row[1] !== '' &&                                  // cột B (1): ID kỳ thi
+    row[17] instanceof Date && row[17] <= now &&      // cột R (17): Ngày giờ xuất BC
+    String(row[25]).trim().toLowerCase() === 'chờ' && // cột Z (25): Báo cáo
+    row[35] === ''                                    // cột AJ (35): Url File BC tải về
   );
 
   if (sourceData.length === 0) {
@@ -37,10 +37,10 @@ function getReport() {
 
   for (let i = 0; i < sourceData.length; i++) {
     const row = sourceData[i];
-    const idStatus = String(row[20] || '').trim();        // cột U (20)
-    const checkDeThi = String(row[21] || '').trim();      // cột V (21)
-    const examTestStatus = String(row[22] || '').trim();  // cột W (22)
-    const examStatus = String(row[23] || '').trim();      // cột X (23)
+    const idStatus = String(row[21] || '').trim();        // cột V (21): Trạng thái ID
+    const checkDeThi = String(row[22] || '').trim();      // cột W (22): Trạng thái check đề
+    const examTestStatus = String(row[23] || '').trim();  // cột X (23): Trạng thái cấu hình thi Test
+    const examStatus = String(row[24] || '').trim();      // cột Y (24): Trạng thái cấu hình chính thức
 
     let errorsCheck = false;
 
@@ -54,10 +54,10 @@ function getReport() {
       errorsCheck = true;
     }
 
-    const examID = row[1];
-    const schoolName= row[3];
+    const examID = row[1];      // cột B (1): ID kỳ thi
+    const schoolName = row[3];  // cột D (3): Trường
     const rowIndexInSheet = rawData.indexOf(row) + 2; // vị trí thật trong sheet (dòng 2 trở đi)
-    const cellAddress = `AH${rowIndexInSheet}`;
+    const cellAddress = `AJ${rowIndexInSheet}`;       // cột AJ: Url File BC tải về
 
     if (errorsCheck) {
       const rowMessage = {
@@ -68,11 +68,11 @@ function getReport() {
       }
 
       dataMessageError.push(rowMessage);
-      continue
+      continue;
     }
 
-    const typeReport = row[25];
-    const fileID = row[16];
+    const typeReport = row[27]; // cột AB (27): Loại BC
+    const fileID = row[16];     // cột Q (16): ID file
 
     try {
       // Mở file chứa ID và lấy DS các sheet
@@ -81,7 +81,7 @@ function getReport() {
       const reportIds = [];
       sheets.forEach(sheet => {
         const sheetIDName = sheet.getName();
-        const reportFileName = `${schoolName}_${sheetIDName}`
+        const reportFileName = `${schoolName}_${sheetIDName}`;
         Logger.log(reportFileName);
 
         if (typeReport === 'BC School') {
@@ -91,10 +91,10 @@ function getReport() {
           SpreadsheetApp.flush();
           Utilities.sleep(5000);
           
-          // Chờ cho đến khi URL báo cáo xuất hiện trong ô
+          // Chờ cho đến khi URL báo cáo xuất hiện trong ô (cột AJ = cột thứ 36)
           let reportUrl = '';
-          do{
-            reportUrl = sourceSheet.getRange(rowIndexInSheet, 34).getRichTextValue().getLinkUrl();
+          do {
+            reportUrl = sourceSheet.getRange(rowIndexInSheet, 36).getRichTextValue().getLinkUrl();
             if (!reportUrl) Utilities.sleep(5000);
             SpreadsheetApp.flush();
           } while (!reportUrl);
@@ -136,15 +136,15 @@ function getReport() {
         }
       });
 
-      sourceSheet.getRange(rowIndexInSheet, 35).setValue(reportIds.join(', '));
-      sourceSheet.getRange(rowIndexInSheet, 25).setValue('Đã tải BC');
+      sourceSheet.getRange(rowIndexInSheet, 37).setValue(reportIds.join(', ')); // cột AK (37): ID file BC tải về
+      sourceSheet.getRange(rowIndexInSheet, 26).setValue('Đã tải BC');          // cột Z (26): Báo cáo
       SpreadsheetApp.flush();
     } catch (err) {
       Logger.log(`Lỗi tạo BC tại dòng ${rowIndexInSheet}: ${err}`);
     }
   }
 
-  if (dataMessageError.length > 0) sendTeamMessageErorrCreateReport(fileUrl, fileName,  sheetName, FOLLOW_EXAMS_SHEET_ID, dataMessageError);
+  if (dataMessageError.length > 0) sendTeamMessageErorrCreateReport(fileUrl, fileName, sheetName, FOLLOW_EXAMS_SHEET_ID, dataMessageError);
 }
 
 // Hàm đọc fileID với BC trường
@@ -257,7 +257,7 @@ function readTestDataFromSheetKhaoThi(sheet) {
   return {examCode, listQuestions};
 }
 
-function sendTeamMessageErorrCreateReport(fileUrl, fileName,  sheetName, sheetId, dataMessageError) {
+function sendTeamMessageErorrCreateReport(fileUrl, fileName, sheetName, sheetId, dataMessageError) {
   let rowTableExam = '';
 
   dataMessageError.forEach((row, i) => {

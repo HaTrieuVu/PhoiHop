@@ -136,9 +136,9 @@ function handleEditReport(data) {
     for (let i = 0; i < colB.length; i++) {
       if (String(colB[i][0]).trim() === String(examCode).trim()) {
         const targetRow = i + 1;
-        followSheet.getRange(targetRow, 25).setValue('Đang xử lý');   // cột Y  (index 24 -> cột 25)
-        followSheet.getRange(targetRow, 36).setValue('');             // cột AJ (index 35 -> cột 36)
-        followSheet.getRange(targetRow, 38).setValue('');             // cột AL (index 37 -> cột 38)
+        followSheet.getRange(targetRow, 26).setValue('Đang xử lý');   // cột Z  (index 25 -> cột 26: Báo cáo)
+        followSheet.getRange(targetRow, 38).setValue('');             // cột AL (index 37 -> cột 38: File báo cáo thi)
+        followSheet.getRange(targetRow, 40).setValue('');             // cột AN (index 39 -> cột 40: Chuyển dữ liệu)
         break;
       }
     }

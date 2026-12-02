@@ -6,18 +6,18 @@ function sendTeamsRemind() {
   const sheetName = sourceSheet.getName();
   const sheetId = sourceSheet.getSheetId();
   const sourceLastRow = getLastDataRowInColumn(sourceSheet);
-  const sourceData = sourceSheet.getRange('A1:Y' + sourceLastRow).getDisplayValues();;
+  const sourceData = sourceSheet.getRange('A1:Y' + sourceLastRow).getDisplayValues();
   const dataToProcess = sourceData.slice(2)
     .map((row, idx) => ({row, rowNum: idx + 3}))
     .filter(({ row }) => {
-      const gradeStr = String(row[7] || '');           // Chuyển về string an toàn
+      const gradeStr = String(row[7] || '');           // cột H (7): Khối
       const grades = gradeStr.split(',').map(g => g.trim());   // Tách và bỏ khoảng trắng
       
       const targetGrades = ['10', '11', '12'];
       const hasTargetGrade = grades.some(g => targetGrades.includes(g));
 
-      return row[11] === 'Onluyen' 
-          && row[20] !== 'Done' 
+      return row[11] === 'Onluyen'       // cột L (11): Đề
+          && row[21] !== 'Done'          // cột V (21): Trạng thái ID
           && hasTargetGrade;
     });
 
@@ -25,21 +25,21 @@ function sendTeamsRemind() {
 
   dataToProcess.forEach(({row, rowNum}, idx) => {
     const stt = idx + 1;
-    const schoolName = row[3];
-    const grade = row[7];
-    const subject = row[6];
-    const examDateTime = row[9] ? row[9]?.split('\n').map(s => s.trim()).filter(s => s)[0] : '';
-    const deadline = row[12];
-    const fileManagerUrl = row[15];
-    const examType = row[5];
-    const schoolId = row[2];
+    const schoolName = row[3];           // cột D (3): Trường
+    const grade = row[7];                // cột H (7): Khối
+    const subject = row[6];              // cột G (6): Môn thi
+    const examDateTime = row[9] ? row[9]?.split('\n').map(s => s.trim()).filter(s => s)[0] : ''; // cột J (9): Ngày - giờ thi
+    const deadline = row[12];            // cột M (12): Deadline
+    const fileManagerUrl = row[15];      // cột P (15): Link ID
+    const examType = row[5];             // cột F (5): Loại kỳ thi
+    const schoolId = row[2];             // cột C (2): ID trường
     const filterOldFileID = sourceData.filter (r => {
-      if (r[2] !== schoolId) return false;
-      if (r[11] !== 'Onluyen') return false;
-      if (r[23] !== 'Done') return false;
+      if (r[2] !== schoolId) return false;        // cột C (2): ID trường
+      if (r[11] !== 'Onluyen') return false;      // cột L (11): Đề
+      if (r[24] !== 'Done') return false;         // cột Y (24): Trạng thái cấu hình chính thức
 
       if (examType === 'Thi đánh giá năng lực') {
-        return r[5] === 'Thi đánh giá năng lực';
+        return r[5] === 'Thi đánh giá năng lực';  // cột F (5): Loại kỳ thi
       } else {
         return r[5] !== 'Thi đánh giá năng lực';
       }
@@ -57,6 +57,7 @@ function sendTeamsRemind() {
       .join('<br>');
     
     rowTableExam += `
+      <tr>
         <td>${stt}</td>
         <td>${schoolName}</td>
         <td>${grade}</td>
