@@ -49,6 +49,9 @@ function setupFollowExamsEditTrigger() {
 /**
  * Hàm xử lý sự kiện khi người dùng chọn "Chờ gửi" ở cột AA trên sheet "Theo dõi"
  */
+/**
+ * Hàm xử lý sự kiện khi người dùng chọn "Chờ gửi" ở cột AA trên sheet "Theo dõi"
+ */
 function handleOnEditFollowExams(e) {
   if (!e || !e.range) return;
 
@@ -65,9 +68,31 @@ function handleOnEditFollowExams(e) {
   if (rowIndex < ROW_FOLLOW_EXAMS_START) return;
   if (colIndex !== COL_FOLLOW_EXAMS.GUI_THONG_TIN_CAU_HINH + 1) return;
 
+  const oldValue = String(e.oldValue !== undefined ? e.oldValue : '').trim();
   const newValue = String(e.value !== undefined ? e.value : range.getValue()).trim();
 
   if (newValue === "Chờ gửi") {
+    // Cảnh báo xác nhận nếu người dùng chuyển từ "Đã gửi" -> "Chờ gửi"
+    if (oldValue === "Đã gửi") {
+      try {
+        const ui = SpreadsheetApp.getUi();
+        const response = ui.alert(
+          "Xác nhận gửi lại cấu hình",
+          `Bạn có chắc chắn muốn cập nhật lại dữ liệu và gửi lại thông báo cấu hình lên Teams không?`,
+          ui.ButtonSet.YES_NO
+        );
+
+        // Nếu chọn No hoặc tắt hộp thoại -> hoàn tác về "Đã gửi" và dừng xử lý
+        if (response !== ui.Button.YES) {
+          range.setValue("Đã gửi");
+          sheet.getParent().toast(`Đã hủy thao tác gửi lại ở dòng ${rowIndex}.`, "Đã hủy", 4);
+          return;
+        }
+      } catch (uiErr) {
+        Logger.log(`Không thể mở hộp thoại xác nhận UI: ${uiErr.message}`);
+      }
+    }
+
     const lock = LockService.getScriptLock();
     try {
       lock.waitLock(30000);
