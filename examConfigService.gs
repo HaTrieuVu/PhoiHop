@@ -2,7 +2,7 @@
 // gửi cấu hình thi vào nhóm Teams cho KD
 
 /**
- * Gọi webhook lấy cấu hình kỳ thi theo examId
+ * Gọi webhook lấy cấu hình kỳ thi theo examId (call api lấy data)
  */
 function getExamConfigData(examId) {
     if (!examId) {
@@ -194,7 +194,6 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
 
 /**
  * Định dạng nội dung tin nhắn Teams:
- * - Không in đậm toàn bộ dòng
  * - Tô xanh lá (#2E9E66) cho mốc giờ bằng thẻ <span style="color:#2E9E66;">
  */
 function formatExamConfigMessage(data, tenKyThi = "", truong = "", khoi = "") {
@@ -633,7 +632,9 @@ function sendTeamMessage(message, email = "", groupName = "", mention = [], maxR
 }
 
 /**
- * Hàm điều phối chính khi dòng được chuyển sang trạng thái "Chờ gửi" ở cột AA
+ * Hàm điều phối chính khi dòng được chuyển sang trạng thái "Chờ gửi" ở cột AA:
+ * Ghi thời gian thi
+ * Gửi cấu hình
  */
 function processFollowExamConfigRow(sheet, rowIndex) {
     const ss = sheet.getParent();

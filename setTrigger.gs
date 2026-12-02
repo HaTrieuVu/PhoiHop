@@ -49,9 +49,6 @@ function setupFollowExamsEditTrigger() {
 /**
  * Hàm xử lý sự kiện khi người dùng chọn "Chờ gửi" ở cột AA trên sheet "Theo dõi"
  */
-/**
- * Hàm xử lý sự kiện khi người dùng chọn "Chờ gửi" ở cột AA trên sheet "Theo dõi"
- */
 function handleOnEditFollowExams(e) {
   if (!e || !e.range) return;
 
