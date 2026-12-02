@@ -1,3 +1,6 @@
+// file này xử lý các tác vụ: call api lấy thông tin (startTime, endTime, testId) vào cột Link ID
+// gửi cấu hình thi vào nhóm Teams cho KD
+
 /**
  * Gọi webhook lấy cấu hình kỳ thi theo examId
  */
@@ -10,12 +13,18 @@ function getExamConfigData(examId) {
         throw new Error("Chưa cấu hình WEBHOOK_GET_DATA_CAU_HINH trong env.gs");
     }
 
+    const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+    if (!apiToken) {
+        throw new Error("Chưa cấu hình API_TOKEN_CAU_HINH trong env.gs");
+    }
+
     const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
     const url = `${cleanBaseUrl}/${encodeURIComponent(examId)}`;
     const options = {
         method: "get",
         headers: {
-            "Accept": "application/json"
+            "Accept": "*/*",
+            "X-Api-Token": apiToken
         },
         muteHttpExceptions: true
     };
@@ -46,23 +55,57 @@ function extractSpreadsheetId(urlOrId) {
 }
 
 /**
- * Chuẩn hóa mã môn để đối chiếu chính xác (VD: "LICH SU" -> "LICHSU", "toán" -> "TOAN")
+ * Chuẩn hóa chuỗi tiếng Việt không dấu, in hoa (giữ nguyên khoảng trắng để nhận diện từ khóa)
  */
-function normalizeSubjectCode(code) {
-    if (!code) return "";
-    return String(code)
+function toPlainUpper(str) {
+    if (!str) return "";
+    return String(str)
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/đ/g, "d")
         .replace(/Đ/g, "D")
-        .replace(/\s+/g, "")
         .toUpperCase()
         .trim();
 }
 
 /**
- * Ghi thời gian thi vào cột thứ 3 của khối (C1, G1, K1, O1...) ở dòng 1
- * và ID bài thi vào ô gộp (B2:C2, F2:G2, J2:K2...) ở dòng 2.
+ * Chuẩn hóa mã môn để đối chiếu chính xác (VD: "LICH SU" -> "LICHSU", "toán" -> "TOAN")
+ */
+function normalizeSubjectCode(code) {
+    return toPlainUpper(code).replace(/\s+/g, "");
+}
+
+/**
+ * Xác định mã môn đích trong file Google Sheet từ object test của API.
+ * Xử lý riêng trường hợp subject === "CONGNGHE" nhưng phân nhánh theo testName:
+ * - "Công nghệ công nghiệp", "CN công nghiệp", "CNCN"... -> "CNCN"
+ * - "Công nghệ nông nghiệp", "CN nông nghiệp", "CNNN"... -> "CNNN"
+ */
+function resolveTargetSubjectCode(test) {
+    const rawSub = normalizeSubjectCode(test.subject);
+    const plainName = toPlainUpper(test.testName);
+    const compactName = plainName.replace(/\s+/g, "");
+
+    if (
+        rawSub === "CONGNGHE" ||
+        rawSub === "CN" ||
+        plainName.includes("CONG NGHE") ||
+        /^CN\b/.test(plainName)
+    ) {
+        if (plainName.includes("NONG NGHIEP") || compactName.includes("CNNN")) {
+            return "CNNN";
+        }
+        if (plainName.includes("CONG NGHIEP") || compactName.includes("CNCN")) {
+            return "CNCN";
+        }
+    }
+
+    return rawSub;
+}
+
+/**
+ * Ghi thời gian thi vào cột thứ 3 của khối (C1, G1, K1, AI1, AM1...) ở dòng 1
+ * và ID bài thi vào ô gộp (B2:C2, F2:G2, AH2:AI2, AL2:AM2...) ở dòng 2.
  */
 function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
     const fileId = extractSpreadsheetId(fileLinkOrId);
@@ -77,8 +120,8 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
         for (const dateItem of examData.examDates) {
             const tests = Array.isArray(dateItem.tests) ? dateItem.tests : [];
             for (const test of tests) {
-                const normSub = normalizeSubjectCode(test.subject);
-                if (!normSub) continue;
+                const targetSubCode = resolveTargetSubjectCode(test);
+                if (!targetSubCode) continue;
 
                 let timeRangeStr = "";
                 if (test.startTime && test.endTime) {
@@ -87,7 +130,7 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
                     timeRangeStr = `${sStr} - ${eStr}`;
                 }
 
-                subjectMap[normSub] = {
+                subjectMap[targetSubCode] = {
                     timeRange: timeRangeStr,
                     testId: test.testId || ""
                 };
@@ -128,8 +171,8 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
             const normCellSub = normalizeSubjectCode(cellVal);
             if (subjectMap[normCellSub]) {
                 const info = subjectMap[normCellSub];
-                const idCol = colIdx + 2;   // Cột B, F, J, N... (1-based) - ô đầu vùng gộp ID bài thi ở dòng 2
-                const timeCol = colIdx + 3; // Cột C, G, K, O... (1-based) - ô ngày giờ ở dòng 1
+                const idCol = colIdx + 2;   // Cột thứ 2 của khối (1-based) - ô đầu vùng gộp ID bài thi ở dòng 2
+                const timeCol = colIdx + 3; // Cột thứ 3 của khối (1-based) - ô ngày giờ ở dòng 1
 
                 if (timeCol <= lastCol) {
                     sheet.getRange(1, timeCol).setValue(info.timeRange);
@@ -154,12 +197,21 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
  * - Không in đậm toàn bộ dòng
  * - Tô xanh lá (#2E9E66) cho mốc giờ bằng thẻ <span style="color:#2E9E66;">
  */
-function formatExamConfigMessage(data, tenKyThi = "") {
+function formatExamConfigMessage(data, tenKyThi = "", truong = "", khoi = "") {
     const lines = [];
     const timeColor = "#2E9E66";
     const formatColoredTime = (timeStr) => `<span style="color:${timeColor};">${timeStr}</span>`;
 
-    lines.push(`Em gửi cấu hình thi chính thức ${tenKyThi || 'Thi'} như sau:`);
+    // Làm sạch giá trị để tránh lỗi cú pháp **...** khi dữ liệu trống
+    const cleanTruong = String(truong || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+    const cleanTenKyThi = String(tenKyThi || 'Thi...').trim();
+    const cleanKhoi = String(khoi || '').replace(/^khối\s*:?\s*/i, '').trim();
+
+    lines.push(cleanTruong ? `Em gửi cấu hình thi trường **${cleanTruong}** như sau:` : `Em gửi cấu hình thi trường như sau:`);
+    lines.push("");
+    lines.push(`**${cleanTenKyThi}**`);
+    lines.push("");
+    lines.push(cleanKhoi ? `Khối: **${cleanKhoi}**` : `Khối:`);
     lines.push("");
 
     const tz = "GMT+7";
@@ -588,9 +640,10 @@ function processFollowExamConfigRow(sheet, rowIndex) {
     const lastCol = Math.max(sheet.getLastColumn(), COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU + 1);
     const rowData = sheet.getRange(rowIndex, 1, 1, lastCol).getValues()[0];
 
+    const truong = String(rowData[COL_FOLLOW_EXAMS.TEN_TRUONG] || '').trim();
+    const khoi = String(rowData[COL_FOLLOW_EXAMS.KHOI] || '').trim();
     const examId = String(rowData[COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH] || '').trim();
     const linkFileId = String(rowData[COL_FOLLOW_EXAMS.LINK_ID] || '').trim();
-    const khoi = String(rowData[COL_FOLLOW_EXAMS.KHOI] || '').trim();
     const nhomBcKd = String(rowData[COL_FOLLOW_EXAMS.NHOM_KD] || '').trim();
     const oldConfigMessage = String(rowData[COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU] || '').trim();
 
@@ -611,7 +664,7 @@ function processFollowExamConfigRow(sheet, rowIndex) {
         writeExamConfigToTargetFile(linkFileId, examData, khoi);
 
         const examName = (examData.examName && String(examData.examName).trim()) ? String(examData.examName).trim() : "Thi";
-        const rawNewMessage = formatExamConfigMessage(examData, examName);
+        const rawNewMessage = formatExamConfigMessage(examData, examName, truong, khoi);
 
         const messageToSend = highlightDiffConfigMessage(oldConfigMessage, rawNewMessage);
 
