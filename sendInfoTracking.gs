@@ -193,12 +193,14 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
       fileId,               // Cột Q: ID file
       exportReportTimes,    // Cột R: Thời gian xuất báo cáo đã format
       row[8],               // Cột S: Kinh doanh (B2B)
-      '',                   // Cột T: Tự chọn
-      'Chưa có',            // Cột U: Trạng thái ID
-      'Chờ',                // Cột V: Trạng thái check đề
-      'Chờ ID',             // Cột W: Trạng thái cấu hình thi Test
-      'Chờ ID',             // Cột X: Trạng thái cấu hình chính thức
-      'Chờ',                // Cột Y: Báo cáo
+      '',                   // Cột T: Tên nhóm kinh doanh
+      '',                   // Cột U: Tự chọn
+      'Chưa có',           // Cột V: Trạng thái ID
+      'Chờ',                // Cột W: Trạng thái check đề
+      'Chờ ID',             // Cột X: Trạng thái cấu hình thi Test
+      'Chờ ID',             // Cột Y: Trạng thái cấu hình chính thức
+      'Chờ',                // Cột Z: Báo cáo
+      ''                    // Cột AA: Gửi thông tin cấu hình
     ];
   } catch (error) {
     Logger.log(`Lỗi xử lý dòng ${rowNumber}: ${error.message}`);

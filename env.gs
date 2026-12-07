@@ -1,11 +1,11 @@
 const WEB_HOOK_URL_SCHOOL = 'https://datawrk.onluyen.vn/worker/exam/export-test';
 const WEB_HOOK_URL_KHAO_THI = 'https://datawrk.onluyen.vn/worker/international-exam/export-test';
 const WEB_HOOK_URL_SEND_TEAMS_MESSAGE = 'https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA';
-const DATA_EXAMS_SHEET_ID = '818320019';
+const DATA_EXAMS_SHEET_ID = '818320019';       //id sheet "Data thi": https://docs.google.com/spreadsheets/d/1AZrSkCs51xHnpIRm_Jf4lkrpWbtcShg5iWKcsU_y0rU/edit?gid=818320019#gid=818320019
 const FOLLOW_EXAMS_SHEET_ID = '0';
-const ID_FILE_ID_MANAGER_TEMPLATE = '1zjpFqAMF5NTARMLwNfe0JMlllenzlavbTRaQpNGkZsA';
-const ID_FOLDER_ID_MANAGER = '1lqiBBORapnCBgyVP2w1tesxNeO2Ts-L0';
-const ID_FOLDER_REPORT_DOWNLOAD_MANAGER = '1HoWAKZ9eL9TxhNT4UC2jIc5OX_td9AA1';
+const ID_FILE_ID_MANAGER_TEMPLATE = '1zjpFqAMF5NTARMLwNfe0JMlllenzlavbTRaQpNGkZsA';   //file template Id: https://docs.google.com/spreadsheets/d/1zjpFqAMF5NTARMLwNfe0JMlllenzlavbTRaQpNGkZsA/edit?gid=0#gid=0
+const ID_FOLDER_ID_MANAGER = '1lqiBBORapnCBgyVP2w1tesxNeO2Ts-L0';     // https://drive.google.com/drive/folders/1lqiBBORapnCBgyVP2w1tesxNeO2Ts-L0
+const ID_FOLDER_REPORT_DOWNLOAD_MANAGER = '1HoWAKZ9eL9TxhNT4UC2jIc5OX_td9AA1';  // quản lý file BC tải về: https://drive.google.com/drive/folders/1HoWAKZ9eL9TxhNT4UC2jIc5OX_td9AA1
 const ID_FOLDER_SBD = '1jP5wzZC6hH3AoESmpOolPnBUrqr4ddcu';
 const ID_FOLDER_ACC = '1VxcMpzlMxH-CHTDycZliT0dQUs53dOTb';
 const WEBHOOK_URL = "https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA";
@@ -13,7 +13,7 @@ const WEBHOOK_URL = "https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA
 const TEAMS_TARGET_GROUP_NAME = 'TEST BOT';
 // const TEAMS_TARGET_GROUP_NAME = 'Tool Data';
 // const EXAM_MANAGER_FILE_ID = '10YvLkba7Q3a4vV474pwo7kY3TRLbbCIkcKhPufj5DCw'; // sheet product
-const EXAM_MANAGER_FILE_ID  = '1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs';   // sheet test
+const EXAM_MANAGER_FILE_ID  = '1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs';   // sheet test:  https://docs.google.com/spreadsheets/d/1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs/edit?gid=1059432895#gid=1059432895
 const EXAM_MANAGER_SHEET_ID = '1059432895';                               // id của file "1.1 Chi tiết kì thi"
 const TEAMS_EMAIL_RECIVER_ERROR_MESSAGE = 'thambt@edmicro.vn';
 const TEMPLATE_FILE_DOWNLOAD_REPORT = '17H-wuo0tuljPpHZeSn3_iqaY47d7Xt-AmV46wP6jxvk';
@@ -34,7 +34,8 @@ const KHOA_HOC_GID = '701293528';
 const SUMMARY_GID = '433707677';
 const STATISTICS_GID = '1464445360';
 
-const WEBHOOK_GET_DATA_CAU_HINH = 'https://ipwfffxqwylcwptojhw4bz5aui0hdjbs.lambda-url.ap-southeast-1.on.aws/exams'; // api lấy cấu hình của kỳ thi
+const WEBHOOK_GET_DATA_CAU_HINH = 'http://54.179.87.223/api/de-thi'; // api lấy cấu hình của kỳ thi
+const API_TOKEN_CAU_HINH = 'XwpRIl9EaxrHf3haxQd9txBwjA98UE_y';       // X-Api-Token xác thực API lấy cấu hình
 const VIEW_ANSWER = {
     0: "Không cho xem kết quả",
     1: "Chỉ cho xem kết quả tổng hợp",
