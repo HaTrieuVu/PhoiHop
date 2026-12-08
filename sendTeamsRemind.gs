@@ -6,7 +6,7 @@ function sendTeamsRemind() {
   const sheetName = sourceSheet.getName();
   const sheetId = sourceSheet.getSheetId();
   const sourceLastRow = getLastDataRowInColumn(sourceSheet);
-  const sourceData = sourceSheet.getRange('A1:Y' + sourceLastRow).getDisplayValues();
+  const sourceData = sourceSheet.getRange('A1:AA' + sourceLastRow).getDisplayValues();
   const dataToProcess = sourceData.slice(2)
     .map((row, idx) => ({row, rowNum: idx + 3}))
     .filter(({ row }) => {
@@ -17,7 +17,7 @@ function sendTeamsRemind() {
       const hasTargetGrade = grades.some(g => targetGrades.includes(g));
 
       return row[11] === 'Onluyen'       // cột L (11): Đề
-          && row[21] !== 'Done'          // cột V (21): Trạng thái ID
+          && row[23] !== 'Done'          // cột X (23): Trạng thái ID
           && hasTargetGrade;
     });
 
@@ -36,7 +36,7 @@ function sendTeamsRemind() {
     const filterOldFileID = sourceData.filter (r => {
       if (r[2] !== schoolId) return false;        // cột C (2): ID trường
       if (r[11] !== 'Onluyen') return false;      // cột L (11): Đề
-      if (r[24] !== 'Done') return false;         // cột Y (24): Trạng thái cấu hình chính thức
+      if (r[26] !== 'Done') return false;         // cột AA (26): Trạng thái cấu hình chính thức
 
       if (examType === 'Thi đánh giá năng lực') {
         return r[5] === 'Thi đánh giá năng lực';  // cột F (5): Loại kỳ thi

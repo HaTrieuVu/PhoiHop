@@ -61,8 +61,8 @@ function handleUploadFile(data) {
       }
 
       if (rowIndex !== -1) {
-        targetSheet.getRange(rowIndex, 33).setValue(uploadedAccFileID);   // AG: ID file TK
-        targetSheet.getRange(rowIndex, 34).setValue(uploadedAccFileUrl);  // AH: Url file TK
+        targetSheet.getRange(rowIndex, 35).setValue(uploadedAccFileID);   // AI (35): ID file TK
+        targetSheet.getRange(rowIndex, 36).setValue(uploadedAccFileUrl);  // AJ (36): Url file TK
         ss.toast(`Đã cập nhật file Tài khoản cho mã thi ${examCode} (không có SBD)`);
       } else {
         ss.toast(`Không tìm thấy mã kỳ thi ${examCode} trong cột B!`, 'Cảnh báo');
@@ -103,10 +103,10 @@ function handleUploadFile(data) {
     }
 
     if (rowIndex !== -1) {
-      targetSheet.getRange(rowIndex, 31).setValue(uploadedSbdFileID);   // AE: ID file SBD
-      targetSheet.getRange(rowIndex, 32).setValue(uploadedSbdFileUrl);  // AF: Url file SBD
-      targetSheet.getRange(rowIndex, 33).setValue(uploadedAccFileID);   // AG: ID file TK
-      targetSheet.getRange(rowIndex, 34).setValue(uploadedAccFileUrl);  // AH: Url file TK
+      targetSheet.getRange(rowIndex, 33).setValue(uploadedSbdFileID);   // AG (33): ID file SBD
+      targetSheet.getRange(rowIndex, 34).setValue(uploadedSbdFileUrl);  // AH (34): Url file SBD
+      targetSheet.getRange(rowIndex, 35).setValue(uploadedAccFileID);   // AI (35): ID file TK
+      targetSheet.getRange(rowIndex, 36).setValue(uploadedAccFileUrl);  // AJ (36): Url file TK
       ss.toast(`Đã cập nhật file Tài khoản + SBD cho mã thi ${examCode}`);
     } else {
       ss.toast(`Không tìm thấy mã thi ${examCode} trong cột B!`, 'Cảnh báo');
