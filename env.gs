@@ -13,7 +13,7 @@ const WEBHOOK_URL = "https://api-bot.onluyen.work/webhook/ACElwWdoyVMcudB8KsrtbA
 const TEAMS_TARGET_GROUP_NAME = 'TEST BOT';
 // const TEAMS_TARGET_GROUP_NAME = 'Tool Data';
 // const EXAM_MANAGER_FILE_ID = '10YvLkba7Q3a4vV474pwo7kY3TRLbbCIkcKhPufj5DCw'; // sheet product
-const EXAM_MANAGER_FILE_ID  = '1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs';   // sheet test:  https://docs.google.com/spreadsheets/d/1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs/edit?gid=1059432895#gid=1059432895
+const EXAM_MANAGER_FILE_ID  = '1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs';   // sheet test(thay bằng sheet product):  https://docs.google.com/spreadsheets/d/1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs/edit?gid=1059432895#gid=1059432895
 const EXAM_MANAGER_SHEET_ID = '1059432895';                               // id của file "1.1 Chi tiết kì thi"
 const TEAMS_EMAIL_RECIVER_ERROR_MESSAGE = 'thambt@edmicro.vn';
 const TEMPLATE_FILE_DOWNLOAD_REPORT = '17H-wuo0tuljPpHZeSn3_iqaY47d7Xt-AmV46wP6jxvk';
@@ -35,6 +35,7 @@ const SUMMARY_GID = '433707677';
 const STATISTICS_GID = '1464445360';
 
 const WEBHOOK_GET_DATA_CAU_HINH = 'http://54.179.87.223/api/de-thi'; // api lấy cấu hình của kỳ thi
+const WEBHOOK_POST_THU_TU = 'http://54.179.87.223/api/v2/thu-tu'; // API đẩy thứ tự câu hỏi trước giờ thi 5 phút
 const API_TOKEN_CAU_HINH = 'XwpRIl9EaxrHf3haxQd9txBwjA98UE_y';       // X-Api-Token xác thực API lấy cấu hình
 const VIEW_ANSWER = {
     0: "Không cho xem kết quả",
@@ -67,6 +68,6 @@ const COL_FOLLOW_EXAMS = {
     ID_KY_THI_CAU_HINH:     14, // Cột O: ID kỳ thi cấu hình
     LINK_ID:                15, // Cột P: Link file ID bài thi
     NHOM_KD:                19, // Cột T: Tên nhóm kinh doanh nhận thông báo Teams
-    GUI_THONG_TIN_CAU_HINH: 26, // Cột AA: Trạng thái gửi thông tin cấu hình (Chờ gửi / Đã gửi / Gửi lỗi)
-    NOI_DUNG_CAU_HINH_CU:   46  // Cột AU: Lưu nội dung tin nhắn cấu hình đã gửi lần trước để so sánh diff
+    GUI_THONG_TIN_CAU_HINH: 27, // Cột AA: Trạng thái gửi thông tin cấu hình (Chờ gửi / Đã gửi / Gửi lỗi)
+    NOI_DUNG_CAU_HINH_CU:   47  // Cột AU: Lưu nội dung tin nhắn cấu hình đã gửi lần trước để so sánh diff
 };

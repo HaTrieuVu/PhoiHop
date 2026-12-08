@@ -1,5 +1,10 @@
-// file này xử lý các tác vụ: call api lấy thông tin (startTime, endTime, testId) vào cột Link ID
-// gửi cấu hình thi vào nhóm Teams cho KD
+// file này xử lý các tác vụ:
+// 1. Call API lấy thông tin cấu hình kỳ thi (startTime, endTime, testId) và ghi vào file ID ở cột P
+// 2. Tạo trigger chạy trước giờ thi 5 phút cho từng môn để gọi API POST /api/v2/thu-tu
+// 3. Định dạng, so sánh diff và gửi thông báo cấu hình thi lên nhóm Teams cho KD
+
+const EXAM_ORDER_TRIGGER_HANDLER = 'executeScheduledExamOrderTrigger';
+const EXAM_ORDER_PROP_PREFIX = 'EXAM_ORDER_TASK_';
 
 /**
  * Gọi webhook lấy cấu hình kỳ thi theo examId (call api lấy data)
@@ -104,6 +109,48 @@ function resolveTargetSubjectCode(test) {
 }
 
 /**
+ * Tìm danh sách sheet mục tiêu trong file ID dựa theo gợi ý Khối
+ */
+function getTargetSheetsByKhoi(targetSs, khoiHint = "") {
+    const sheets = targetSs.getSheets();
+    if (khoiHint) {
+        const khoiNum = String(khoiHint).replace(/\D/g, '');
+        if (khoiNum) {
+            const matchedSheet = sheets.find(
+                s => s.getName().toLowerCase().includes(`khối ${khoiNum}`) || s.getName().trim() === khoiNum
+            );
+            if (matchedSheet) {
+                return [matchedSheet];
+            }
+        }
+    }
+    return sheets;
+}
+
+/**
+ * Parse chuỗi thời gian "dd/MM/yyyy HH:mm:ss - dd/MM/yyyy HH:mm:ss" ở dòng 1 thành đối tượng Date bắt đầu (GMT+7)
+ */
+function parseStartTimeFromCellRange(timeRangeText) {
+    const str = String(timeRangeText || '').trim();
+    if (!str) return null;
+
+    const startPart = str.split(/\s*-\s*/)[0].trim();
+    const match = startPart.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
+    if (!match) return null;
+
+    const day = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const year = Number(match[3]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6] || 0);
+
+    const isoStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}+07:00`;
+    const dateObj = new Date(isoStr);
+    return isNaN(dateObj.getTime()) ? null : dateObj;
+}
+
+/**
  * Ghi thời gian thi vào cột thứ 3 của khối (C1, G1, K1, AI1, AM1...) ở dòng 1
  * và ID bài thi vào ô gộp (B2:C2, F2:G2, AH2:AI2, AL2:AM2...) ở dòng 2.
  */
@@ -143,18 +190,7 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
     }
 
     const targetSs = SpreadsheetApp.openById(fileId);
-    const sheets = targetSs.getSheets();
-
-    let targetSheets = sheets;
-    if (khoiHint) {
-        const khoiNum = String(khoiHint).replace(/\D/g, '');
-        if (khoiNum) {
-            const matchedSheet = sheets.find(s => s.getName().toLowerCase().includes(`khối ${khoiNum}`) || s.getName().trim() === khoiNum);
-            if (matchedSheet) {
-                targetSheets = [matchedSheet];
-            }
-        }
-    }
+    const targetSheets = getTargetSheetsByKhoi(targetSs, khoiHint);
 
     let updatedCount = 0;
 
@@ -193,7 +229,319 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
 }
 
 /**
+ * Xóa các trigger cũ của cùng examId (tránh trùng lặp khi người dùng sửa giờ và gửi lại)
+ * đồng thời dọn dẹp các property mồ côi.
+ */
+function cleanupExistingOrderTriggersForExam(examId) {
+    const props = PropertiesService.getScriptProperties();
+    const allProps = props.getProperties();
+    const triggers = ScriptApp.getProjectTriggers();
+    const activeTriggerIds = new Set(triggers.map(t => t.getUniqueId()));
+
+    for (const key of Object.keys(allProps)) {
+        if (key.startsWith(EXAM_ORDER_PROP_PREFIX)) {
+            const trigId = key.slice(EXAM_ORDER_PROP_PREFIX.length);
+            if (!activeTriggerIds.has(trigId)) {
+                props.deleteProperty(key);
+            }
+        }
+    }
+
+    for (const trigger of triggers) {
+        if (trigger.getHandlerFunction() !== EXAM_ORDER_TRIGGER_HANDLER) continue;
+
+        const trigId = trigger.getUniqueId();
+        const propKey = EXAM_ORDER_PROP_PREFIX + trigId;
+        const rawData = allProps[propKey];
+
+        if (rawData) {
+            try {
+                const parsed = JSON.parse(rawData);
+                if (String(parsed.examId) === String(examId)) {
+                    ScriptApp.deleteTrigger(trigger);
+                    props.deleteProperty(propKey);
+                    Logger.log(`Đã xóa trigger cũ (${trigId}) của kỳ thi ${examId} - môn ${parsed.subjectCode}`);
+                }
+            } catch (e) {
+                // Bỏ qua nếu lỗi parse JSON
+            }
+        }
+    }
+}
+
+/**
+ * Xóa trigger theo triggerUid và dọn dữ liệu cấu hình trong ScriptProperties
+ */
+function deleteScheduledOrderTrigger(triggerUid) {
+    if (!triggerUid) return;
+
+    const props = PropertiesService.getScriptProperties();
+    props.deleteProperty(EXAM_ORDER_PROP_PREFIX + triggerUid);
+
+    ScriptApp.getProjectTriggers().forEach(t => {
+        if (t.getUniqueId() === triggerUid) {
+            ScriptApp.deleteTrigger(t);
+        }
+    });
+
+    Logger.log(`🗑️ Đã xóa trigger ${triggerUid} và dữ liệu cấu hình sau khi API trả về success: true.`);
+}
+
+/**
+ * Đọc ngày giờ thi của từng môn trong file ID (cột P),
+ * tạo trigger chạy trước giờ bắt đầu thi 5 phút để gọi API /api/v2/thu-tu.
+ */
+function scheduleExamOrderTriggers(followSheetName, followRowIndex, fileLinkOrId, examId, khoiHint = "") {
+    const fileId = extractSpreadsheetId(fileLinkOrId);
+    if (!fileId) {
+        throw new Error("Cột P (Link ID) trống hoặc không hợp lệ để tạo trigger.");
+    }
+
+    cleanupExistingOrderTriggersForExam(examId);
+
+    const targetSs = SpreadsheetApp.openById(fileId);
+    const targetSheets = getTargetSheetsByKhoi(targetSs, khoiHint);
+    const props = PropertiesService.getScriptProperties();
+    const now = new Date();
+    const tz = "GMT+7";
+    let scheduledCount = 0;
+
+    for (const sheet of targetSheets) {
+        const lastCol = sheet.getLastColumn();
+        if (lastCol < 3) continue;
+
+        const sheetName = sheet.getName();
+        const top2Rows = sheet.getRange(1, 1, 2, lastCol).getValues();
+        const row1 = top2Rows[0]; // Dòng 1: Tên môn (cột 1 của khối) & Thời gian thi (cột 3 của khối: C1, G1...)
+        const row2 = top2Rows[1]; // Dòng 2: ID bài thi (cột 2 của khối: B2:C2, F2:G2...)
+
+        for (let colIdx = 0; colIdx < row1.length; colIdx++) {
+            const subjectCell = String(row1[colIdx] || '').trim();
+            if (!subjectCell) continue;
+
+            const mergedCol1Based = colIdx + 2; // Cột B, F, J, N... (1-based) - chứa B2:C2 (testId) và B4:C4 (Trạng thái)
+            const timeCol1Based = colIdx + 3;   // Cột C, G, K, O... (1-based) - chứa C1 (Ngày giờ) và C6:C (ID Thường)
+            if (timeCol1Based > lastCol) continue;
+
+            const timeRangeVal = String(row1[timeCol1Based - 1] || '').trim();
+            const testIdVal = String(row2[mergedCol1Based - 1] || '').trim();
+            if (!timeRangeVal || !testIdVal) continue;
+
+            const startDate = parseStartTimeFromCellRange(timeRangeVal);
+            if (!startDate) continue;
+
+            // Lùi 5 phút so với thời gian bắt đầu thi
+            const triggerTime = new Date(startDate.getTime() - 5 * 60 * 1000);
+
+            if (triggerTime.getTime() <= now.getTime()) {
+                Logger.log(`Bỏ qua tạo trigger môn ${subjectCell} (${sheetName}) vì thời điểm chạy (${Utilities.formatDate(triggerTime, tz, "dd/MM/yyyy HH:mm:ss")}) đã qua.`);
+                continue;
+            }
+
+            const trigger = ScriptApp.newTrigger(EXAM_ORDER_TRIGGER_HANDLER)
+                .timeBased()
+                .at(triggerTime)
+                .create();
+
+            const taskPayload = {
+                followSheetName: followSheetName,
+                followRowIndex: Number(followRowIndex),
+                examId: String(examId),
+                fileId: fileId,
+                sheetName: sheetName,
+                subjectCode: normalizeSubjectCode(subjectCell),
+                mergedCol1Based: mergedCol1Based,
+                timeCol1Based: timeCol1Based,
+                scheduledAt: Utilities.formatDate(triggerTime, tz, "dd/MM/yyyy HH:mm:ss")
+            };
+
+            props.setProperty(
+                EXAM_ORDER_PROP_PREFIX + trigger.getUniqueId(),
+                JSON.stringify(taskPayload)
+            );
+
+            scheduledCount++;
+            Logger.log(`✅ Đã tạo trigger môn ${subjectCell} (${sheetName}) chạy lúc ${taskPayload.scheduledAt}`);
+        }
+    }
+
+    return scheduledCount;
+}
+
+/**
+ * Hàm callback được Trigger tự động gọi trước giờ thi 5 phút:
+ * - Kiểm tra điều kiện: cột O (examId), C1 (ngày giờ), B2:C2 (testId), B4:C4 ("Done"), C6:C (questionIds)
+ * - Gọi API POST /api/v2/thu-tu
+ * - Nếu response trả về "success": true -> xóa trigger đó đi
+ * - Nếu lỗi -> gửi thông báo qua Teams kèm mã kỳ thi ở cột B và details
+ */
+function executeScheduledExamOrderTrigger(e) {
+    const triggerUid = e && e.triggerUid ? String(e.triggerUid) : '';
+    const props = PropertiesService.getScriptProperties();
+
+    if (!triggerUid) {
+        Logger.log("❌ Không xác định được triggerUid khi thực thi executeScheduledExamOrderTrigger.");
+        return;
+    }
+
+    const propKey = EXAM_ORDER_PROP_PREFIX + triggerUid;
+    const rawPayload = props.getProperty(propKey);
+
+    let maKyThiColB = '';
+    let nhomBcKd = '';
+
+    try {
+        if (!rawPayload) {
+            Logger.log(`⚠️ Không tìm thấy dữ liệu cấu hình cho trigger ${triggerUid}`);
+            deleteScheduledOrderTrigger(triggerUid);
+            return;
+        }
+
+        const task = JSON.parse(rawPayload);
+        const postUrl = typeof WEBHOOK_POST_THU_TU !== 'undefined' && WEBHOOK_POST_THU_TU
+            ? WEBHOOK_POST_THU_TU
+            : 'http://54.179.87.223/api/v2/thu-tu';
+        const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+
+        // Mở sheet "Theo dõi" để lấy thông tin mới nhất tại dòng tương ứng
+        const mainSs = SpreadsheetApp.getActiveSpreadsheet();
+        const followSheet = mainSs.getSheetByName(task.followSheetName || FOLLOW_EXAMS_SHEET_NAME);
+        if (!followSheet) {
+            throw new Error(`Không tìm thấy sheet "${task.followSheetName || FOLLOW_EXAMS_SHEET_NAME}".`);
+        }
+
+        const followLastCol = Math.max(followSheet.getLastColumn(), COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH + 1);
+        const followRowValues = followSheet.getRange(task.followRowIndex, 1, 1, followLastCol).getValues()[0];
+
+        // Lấy mã kỳ thi ở cột B (index 1, VD: "TRUONG - 034") và nhóm KD để gửi Teams nếu lỗi
+        const colBIndex = (typeof COL_FOLLOW_EXAMS.ID_KY_THI !== 'undefined') ? COL_FOLLOW_EXAMS.ID_KY_THI : 1;
+        maKyThiColB = String(followRowValues[colBIndex] || '').trim();
+        nhomBcKd = String(followRowValues[COL_FOLLOW_EXAMS.NHOM_KD] || '').trim();
+
+        // 1. Kiểm tra examId ở cột O (dòng tương ứng) trên sheet "Theo dõi"
+        const currentExamId = String(followRowValues[COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH] || '').trim();
+        if (!currentExamId) {
+            throw new Error(`Dòng ${task.followRowIndex}: Cột O (ID kỳ thi cấu hình) đang trống.`);
+        }
+
+        // Mở file ID và sheet môn học tương ứng
+        const targetSs = SpreadsheetApp.openById(task.fileId);
+        const sheet = targetSs.getSheetByName(task.sheetName);
+        if (!sheet) {
+            throw new Error(`Không tìm thấy sheet "${task.sheetName}" trong file ${task.fileId}`);
+        }
+
+        // 2. Kiểm tra ngày giờ ở ô C1 (G1, K1...)
+        const dateTimeCellVal = String(sheet.getRange(1, task.timeCol1Based).getValue() || '').trim();
+        const parsedStartDate = parseStartTimeFromCellRange(dateTimeCellVal);
+        if (!dateTimeCellVal || !parsedStartDate) {
+            throw new Error(`Môn ${task.subjectCode} (${task.sheetName}): Ô ngày giờ (dòng 1, cột ${task.timeCol1Based}) trống hoặc sai định dạng.`);
+        }
+
+        // 3. Kiểm tra testId ở ô gộp B2:C2 (F2:G2, J2:K2...)
+        const currentTestId = String(sheet.getRange(2, task.mergedCol1Based).getValue() || '').trim();
+        if (!currentTestId) {
+            throw new Error(`Môn ${task.subjectCode} (${task.sheetName}): Ô ID bài thi (dòng 2, cột ${task.mergedCol1Based}) đang trống.`);
+        }
+
+        // 4. Kiểm tra trạng thái ở ô gộp B4:C4 (F4:G4, J4:K4...) phải là "Done"
+        const statusVal = String(sheet.getRange(4, task.mergedCol1Based).getValue() || '').trim();
+        if (statusVal.toLowerCase() !== 'done') {
+            throw new Error(`Môn ${task.subjectCode} (${task.sheetName}): Trạng thái hiện là "${statusVal}" (yêu cầu phải là "Done").`);
+        }
+
+        // 5. Đọc toàn bộ questionIds từ dòng 6 trở đi ở cột "ID Thường" (C6:C, G6:G...)
+        const startRow = 6;
+        const lastRow = sheet.getLastRow();
+        const questionIds = [];
+
+        if (lastRow >= startRow) {
+            const colValues = sheet.getRange(startRow, task.timeCol1Based, lastRow - startRow + 1, 1).getValues();
+            for (let i = 0; i < colValues.length; i++) {
+                const qId = String(colValues[i][0] || '').trim();
+                if (qId) {
+                    questionIds.push(qId);
+                }
+            }
+        }
+
+        if (questionIds.length === 0) {
+            throw new Error(`Môn ${task.subjectCode} (${task.sheetName}): Không có questionIds nào từ dòng 6.`);
+        }
+
+        const requestBody = {
+            examId: currentExamId,
+            tests: [
+                {
+                    testId: currentTestId,
+                    questionIds: questionIds
+                }
+            ]
+        };
+
+        const options = {
+            method: "post",
+            contentType: "application/json",
+            headers: {
+                "Accept": "*/*",
+                "X-Api-Token": apiToken
+            },
+            payload: JSON.stringify(requestBody),
+            muteHttpExceptions: true
+        };
+
+        const response = UrlFetchApp.fetch(postUrl, options);
+        const resCode = response.getResponseCode();
+        const resText = response.getContentText();
+
+        let resJson = null;
+        try {
+            resJson = JSON.parse(resText);
+        } catch (parseErr) {
+            throw new Error(`Phản hồi API không hợp lệ (HTTP ${resCode}): ${resText}`);
+        }
+
+        // Kiểm tra "success": true trong JSON trả về từ API
+        if (resJson && resJson.success === true) {
+            Logger.log(`✅ API /api/v2/thu-tu thành công (success: true) cho ${maKyThiColB} - môn ${task.subjectCode}: ${resJson.message || resText}`);
+            deleteScheduledOrderTrigger(triggerUid);
+            return;
+        }
+
+        // Trường hợp "success": false -> trích xuất error.details (hoặc error.message)
+        let detailText = '';
+        if (resJson && resJson.error) {
+            if (Array.isArray(resJson.error.details) && resJson.error.details.length > 0) {
+                detailText = resJson.error.details.join('; ');
+            } else if (resJson.error.message) {
+                detailText = resJson.error.message;
+            }
+        }
+        if (!detailText) {
+            detailText = (resJson && resJson.message) ? resJson.message : resText;
+        }
+
+        throw new Error(detailText);
+
+    } catch (err) {
+        const detailMsg = err.message || String(err);
+        const prefixMaKyThi = maKyThiColB ? `${maKyThiColB} - ` : '';
+        const messageToSend = `Dữ liệu không hợp lệ: ${prefixMaKyThi}${detailMsg}`;
+
+        Logger.log(`❌ Lỗi khi chạy trigger ${triggerUid}: ${messageToSend}`);
+
+        try {
+            sendTeamMessage(messageToSend, "", nhomBcKd);
+        } catch (sendErr) {
+            Logger.log(`🚨 Không thể gửi thông báo lỗi lên Teams: ${sendErr.message}`);
+        }
+    }
+}
+
+/**
  * Định dạng nội dung tin nhắn Teams:
+ * - Cắt bỏ ID trường trong ngoặc đơn ở cuối (VD: "THPT Thanh Thủy (1202)" -> "THPT Thanh Thủy")
+ * - In đậm tên trường, tên kỳ thi, số khối và dòng giám sát thi cuối
  * - Tô xanh lá (#2E9E66) cho mốc giờ bằng thẻ <span style="color:#2E9E66;">
  */
 function formatExamConfigMessage(data, tenKyThi = "", truong = "", khoi = "") {
@@ -201,7 +549,6 @@ function formatExamConfigMessage(data, tenKyThi = "", truong = "", khoi = "") {
     const timeColor = "#2E9E66";
     const formatColoredTime = (timeStr) => `<span style="color:${timeColor};">${timeStr}</span>`;
 
-    // Làm sạch giá trị để tránh lỗi cú pháp **...** khi dữ liệu trống
     const cleanTruong = String(truong || '').replace(/\s*\(\d+\)\s*$/, '').trim();
     const cleanTenKyThi = String(tenKyThi || 'Thi...').trim();
     const cleanKhoi = String(khoi || '').replace(/^khối\s*:?\s*/i, '').trim();
@@ -360,21 +707,20 @@ function formatExamConfigMessage(data, tenKyThi = "", truong = "", khoi = "") {
         ? viewAnsMap[data.viewAnswer]
         : "Không cho xem kết quả";
 
-    lines.push(`${viewAnsText}, Bật giám sát thi`);
+    lines.push(`**${viewAnsText}, Bật giám sát thi**`);
 
     return lines.join('\n');
 }
 
 /**
- * Gỡ bỏ thẻ HTML để lấy text thuần phục vụ so sánh từng từ
+ * Gỡ bỏ thẻ HTML và ký hiệu in đậm để lấy text thuần phục vụ so sánh từng từ
  */
 function stripHtmlTags(str) {
-    return String(str || '').replace(/<[^>]+>/g, '');
+    return String(str || '').replace(/<[^>]+>/g, '').replace(/\*\*/g, '');
 }
 
 /**
  * Tạo khóa nhận diện dòng để ghép cặp dòng cũ và dòng mới chính xác
- * (VD: "mon_vật lý", "ngay_ngày 27/11/2026", "che_do_giam_sat"...)
  */
 function getLineMatchKey(plainTrimmedLine) {
     const noBullet = plainTrimmedLine.replace(/^\*\s+/, '').trim();
@@ -397,10 +743,7 @@ function getLineMatchKey(plainTrimmedLine) {
 }
 
 /**
- * So sánh từng từ (Word-level LCS Diff) giữa 2 chuỗi văn bản thuần:
- * - Từ giống nhau: giữ nguyên (nếu là mốc giờ thì giữ màu xanh lá #2E9E66).
- * - Từ cũ bị thay đổi: gạch ngang bằng thẻ <del>...</del>.
- * - Từ mới thay thế: tô đỏ bằng <span style="color:#D9534F;">...</span>.
+ * So sánh từng từ (Word-level LCS Diff) giữa 2 chuỗi văn bản thuần
  */
 function diffWordsInline(oldText, newText, redColor, greenColor) {
     const oldTokens = oldText.trim().split(/\s+/);
@@ -481,9 +824,7 @@ function buildInlineWordDiff(oldLine, newLine, redColor, greenColor) {
 }
 
 /**
- * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới:
- * - Chỉ phần từ/mốc giờ nào thay đổi mới bị gạch ngang giá trị cũ (<del>) và tô đỏ giá trị mới.
- * - Các dòng không đổi giữ nguyên định dạng ban đầu.
+ * So sánh nội dung cấu hình cũ (cột AU) và nội dung mới
  */
 function highlightDiffConfigMessage(oldMessage, newMessage) {
     const cleanOld = String(oldMessage || '').trim();
@@ -524,12 +865,10 @@ function highlightDiffConfigMessage(oldMessage, newMessage) {
         const trimmed = nLine.trim();
         if (!trimmed) return nLine;
 
-        // 1. Dòng không có bất kỳ thay đổi nào -> giữ nguyên
         if (oldLines.includes(trimmed)) {
             return nLine;
         }
 
-        // 2. Dòng có sự thay đổi: tìm dòng cũ cùng môn / cùng loại chưa được dùng
         const plainNew = stripHtmlTags(trimmed);
         const keyNew = getLineMatchKey(plainNew);
 
@@ -543,7 +882,6 @@ function highlightDiffConfigMessage(oldMessage, newMessage) {
             }
         }
 
-        // 3. Trường hợp dòng ngày thi bị đổi ngày (VD: Ngày 27/11/2026 -> Ngày 28/11/2026)
         if (plainNew.startsWith('Ngày ')) {
             const matchedOldDay = oldEntries.find(
                 item => !item.used && item.plain.startsWith('Ngày ') && !newTrimmedSet.has(item.line)
@@ -554,7 +892,6 @@ function highlightDiffConfigMessage(oldMessage, newMessage) {
             }
         }
 
-        // 4. Dòng môn mới hoàn toàn được thêm vào -> tô đỏ phần nội dung mới
         const leadingSpaces = nLine.match(/^\s*/)[0];
         const bulletMatch = plainNew.match(/^(\*\s+)(.+)$/);
         if (bulletMatch) {
@@ -632,9 +969,10 @@ function sendTeamMessage(message, email = "", groupName = "", mention = [], maxR
 }
 
 /**
- * Hàm điều phối chính khi dòng được chuyển sang trạng thái "Chờ gửi" ở cột AA:
- * Ghi thời gian thi
- * Gửi cấu hình
+ * Hàm điều phối chính khi dòng được chuyển sang trạng thái "Chờ gửi" ở cột "Gửi thông tin cấu hình":
+ * 1. Ghi thời gian thi & ID bài thi vào file ID ở cột P
+ * 2. Tạo trigger cho từng môn (chạy trước giờ bắt đầu thi 5 phút) để gọi API /api/v2/thu-tu
+ * 3. Định dạng, so sánh diff và gửi cấu hình lên Teams
  */
 function processFollowExamConfigRow(sheet, rowIndex) {
     const ss = sheet.getParent();
@@ -662,8 +1000,13 @@ function processFollowExamConfigRow(sheet, rowIndex) {
 
         const examData = getExamConfigData(examId);
 
+        // 1. Ghi thời gian thi & ID bài thi vào file ID
         writeExamConfigToTargetFile(linkFileId, examData, khoi);
 
+        // 2. Tạo trigger trước giờ thi 5 phút cho từng môn để gọi API /api/v2/thu-tu
+        const triggerCount = scheduleExamOrderTriggers(sheet.getName(), rowIndex, linkFileId, examId, khoi);
+
+        // 3. Định dạng, so sánh diff và gửi thông báo lên Teams
         const examName = (examData.examName && String(examData.examName).trim()) ? String(examData.examName).trim() : "Thi";
         const rawNewMessage = formatExamConfigMessage(examData, examName, truong, khoi);
 
@@ -675,7 +1018,7 @@ function processFollowExamConfigRow(sheet, rowIndex) {
         sheet.getRange(rowIndex, COL_FOLLOW_EXAMS.GUI_THONG_TIN_CAU_HINH + 1).setValue("Đã gửi");
         SpreadsheetApp.flush();
 
-        ss.toast(`Dòng ${rowIndex}: Đã cập nhật file ID và gửi cấu hình thành công!`, "Hoàn tất", 5);
+        ss.toast(`Dòng ${rowIndex}: Đã cập nhật file ID, tạo ${triggerCount} trigger và gửi cấu hình thành công!`, "Hoàn tất", 6);
         return true;
 
     } catch (e) {

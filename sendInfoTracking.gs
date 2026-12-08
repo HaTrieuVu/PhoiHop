@@ -18,6 +18,7 @@ function sendInfoTracking() {
   const dataMessage = [];
   let mentionList = [];
 
+  // SpreadsheetApp.flush(); // Đảm bảo công thức QUERY/IMPORTRANGE tính toán xong trước khi đọc
   const data = sourceSheet.getDataRange().getValues();
   const rowsToAppend = [];
   const transferredIds = [];
@@ -37,8 +38,11 @@ function sendInfoTracking() {
     const statusW  = String(row[22] || '').trim(); // Cột W - Chuyển Data
     const statusAB = row[27];                       // Cột AB - Check create
 
+    // Chấp nhận cả boolean true lẫn chuỗi "TRUE" (do QUERY/IMPORTRANGE trả về)
+    const isChecked = (statusAB === true || String(statusAB).trim().toUpperCase() === "TRUE");
+
     // Điều kiện lọc chính
-    if (statusW !== "Sẵn sàng chuyển" || statusAB !== true) {
+    if (statusW !== "Sẵn sàng chuyển" || !isChecked) {
       continue;
     }
 
