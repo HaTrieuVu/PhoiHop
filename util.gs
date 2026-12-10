@@ -5,6 +5,7 @@ function onOpen() {
     .addItem('Upload File TK & SBD - BC Trường', 'showUploadFileForm')
     .addItem('Edit Report', 'showEditReportForm')
     .addItem('Chuyển dữ liệu thi', 'sendInfoTracking')
+    .addItem('Update BC theo môn', 'showUpdateReportBySubjectForm')
     .addToUi();
 }
 

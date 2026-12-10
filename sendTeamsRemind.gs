@@ -6,7 +6,7 @@ function sendTeamsRemind() {
   const sheetName = sourceSheet.getName();
   const sheetId = sourceSheet.getSheetId();
   const sourceLastRow = getLastDataRowInColumn(sourceSheet);
-  const sourceData = sourceSheet.getRange('A1:AA' + sourceLastRow).getDisplayValues();
+  const sourceData = sourceSheet.getRange('A1:AB' + sourceLastRow).getDisplayValues();
   const dataToProcess = sourceData.slice(2)
     .map((row, idx) => ({row, rowNum: idx + 3}))
     .filter(({ row }) => {
@@ -16,8 +16,8 @@ function sendTeamsRemind() {
       const targetGrades = ['10', '11', '12'];
       const hasTargetGrade = grades.some(g => targetGrades.includes(g));
 
-      return row[11] === 'Onluyen'       // cột L (11): Đề
-          && row[23] !== 'Done'          // cột X (23): Trạng thái ID
+      return row[12] === 'Onluyen'       // cột M (12): Đề
+          && row[24] !== 'Done'          // cột Y (24): Trạng thái ID
           && hasTargetGrade;
     });
 
@@ -29,14 +29,14 @@ function sendTeamsRemind() {
     const grade = row[7];                // cột H (7): Khối
     const subject = row[6];              // cột G (6): Môn thi
     const examDateTime = row[9] ? row[9]?.split('\n').map(s => s.trim()).filter(s => s)[0] : ''; // cột J (9): Ngày - giờ thi
-    const deadline = row[12];            // cột M (12): Deadline
-    const fileManagerUrl = row[15];      // cột P (15): Link ID
+    const deadline = row[13];            // cột N (13): Deadline
+    const fileManagerUrl = row[16];      // cột Q (16): Link ID
     const examType = row[5];             // cột F (5): Loại kỳ thi
     const schoolId = row[2];             // cột C (2): ID trường
     const filterOldFileID = sourceData.filter (r => {
       if (r[2] !== schoolId) return false;        // cột C (2): ID trường
-      if (r[11] !== 'Onluyen') return false;      // cột L (11): Đề
-      if (r[26] !== 'Done') return false;         // cột AA (26): Trạng thái cấu hình chính thức
+      if (r[12] !== 'Onluyen') return false;      // cột M (12): Đề
+      if (r[27] !== 'Done') return false;         // cột AB (27): Trạng thái cấu hình chính thức
 
       if (examType === 'Thi đánh giá năng lực') {
         return r[5] === 'Thi đánh giá năng lực';  // cột F (5): Loại kỳ thi
@@ -52,7 +52,7 @@ function sendTeamsRemind() {
           .flatMap(s => s.split(','))
           .map(s => s.trim())
           .filter(s => s)[0] || '';
-        return `<a href='${r[15]}'>Ngày thi: ${firstExamDate}</a>`;
+        return `<a href='${r[16]}'>Ngày thi: ${firstExamDate}</a>`; // cột Q (16): Link ID
       })
       .join('<br>');
     

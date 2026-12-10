@@ -1,6 +1,6 @@
 /**
- * Chuyển thông tin kỳ thi từ sheet nguồn sang sheet theo dõi
- * Chỉ chuyển các dòng thỏa mãn: Chuyển Data (W) = "Sẵn sàng chuyển" và Check create (AB) = true
+- Chuyển thông tin kỳ thi từ sheet nguồn sang sheet theo dõi
+- Chỉ chuyển các dòng thỏa mãn: Chuyển Data (W) = "Sẵn sàng chuyển" và Check create (AB) = true
  */
 function sendInfoTracking() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -23,9 +23,9 @@ function sendInfoTracking() {
   const rowsToAppend = [];
   const transferredIds = [];
 
-  // Đọc sẵn dữ liệu sheet đích 1 lần bên ngoài vòng lặp để tối ưu tốc độ
+  // Đọc sẵn dữ liệu sheet đích đến cột AB (index 27: Trạng thái cấu hình chính thức)
   const targetData = targetSheetLastRow > 0
-    ? targetSheet.getRange('A1:Y' + targetSheetLastRow).getValues()
+    ? targetSheet.getRange('A1:AB' + targetSheetLastRow).getValues()
     : [];
 
   // Bắt đầu từ dòng 2 (bỏ header)
@@ -90,10 +90,10 @@ function sendInfoTracking() {
 }
 
 /**
- * Xử lý một dòng dữ liệu thỏa mãn điều kiện
- * @param {Array} row - Dòng dữ liệu từ sheet nguồn
- * @param {number} rowNumber - Số thứ tự dòng
- * @returns {Array|null} Dòng dữ liệu mới hoặc null nếu lỗi nghiêm trọng
+- Xử lý một dòng dữ liệu thỏa mãn điều kiện
+- @param {Array} row - Dòng dữ liệu từ sheet nguồn
+- @param {number} rowNumber - Số thứ tự dòng
+- @returns {Array|null} Dòng dữ liệu mới hoặc null nếu lỗi nghiêm trọng
  */
 function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, targetData) {
   try {
@@ -140,12 +140,12 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
     const examCategory = row[12]; // Cột M (index 12)  - Đề (Onluyen / Trường)
 
     const filterOldFileID = targetData.filter(r => {
-      if (r[2] !== schoolId) return false;
-      if (r[11] !== 'Onluyen') return false;
-      if (r[23] !== 'Done') return false;
+      if (r[2] !== schoolId) return false;       // Cột C (index 2): ID trường
+      if (r[12] !== 'Onluyen') return false;     // Cột M (index 12): Đề
+      if (r[27] !== 'Done') return false;        // Cột AB (index 27): Trạng thái cấu hình chính thức
 
       if (examType === 'Thi đánh giá năng lực') {
-        return r[5] === 'Thi đánh giá năng lực';
+        return r[5] === 'Thi đánh giá năng lực'; // Cột F (index 5): Loại kỳ thi
       } else {
         return r[5] !== 'Thi đánh giá năng lực';
       }
@@ -153,12 +153,12 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
 
     const oldExamFileID = filterOldFileID
       .map(r => {
-        const firstExamDate = String(r[9] || '')
+        const firstExamDate = String(r[9] || '') // Cột J (index 9): Ngày - giờ thi
           .split('\n')
           .flatMap(s => s.split(','))
           .map(s => s.trim())
           .filter(s => s)[0] || '';
-        return `<a href='${r[15]}'>Ngày thi: ${firstExamDate}</a>`;
+        return `<a href='${r[16]}'>Ngày thi: ${firstExamDate}</a>`; // Cột Q (index 16): Link ID
       })
       .join('<br>');
 
@@ -179,32 +179,35 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
 
     // Tạo dòng dữ liệu mới cho sheet đích (bắt đầu ghi từ cột B)
     return [
-      row[1],               // Cột B: ID kỳ thi (Mã công việc)
-      schoolId,             // Cột C: ID trường
-      row[7],               // Cột D: Trường
-      row[6],               // Cột E: Khu vực
-      examType,             // Cột F: Loại kỳ thi (Loại công việc)
-      row[11],              // Cột G: Môn thi
-      row[10],              // Cột H: Khối
-      mockExamDate,         // Cột I: Ngày - giờ thi thử
-      row[19],              // Cột J: Ngày - giờ thi
-      row[13],              // Cột K: Hình thức thi (cột N ở DATA thi)
-      examCategory,         // Cột L: Đề (Onluyen / Trường)
-      deadline,             // Cột M: Deadline
-      row[25],              // Cột N: Link đề gốc (cột Z ở DATA thi)
-      "",                   // Cột O: ID kỳ thi cấu hình
-      fileUrl,              // Cột P: URL file quản lý ID
-      fileId,               // Cột Q: ID file
-      exportReportTimes,    // Cột R: Thời gian xuất báo cáo đã format
-      row[8],               // Cột S: Kinh doanh (B2B)
-      '',                   // Cột T: Tên nhóm kinh doanh
-      '',                   // Cột U: Tự chọn
-      'Chưa có',           // Cột V: Trạng thái ID
-      'Chờ',                // Cột W: Trạng thái check đề
-      'Chờ ID',             // Cột X: Trạng thái cấu hình thi Test
-      'Chờ ID',             // Cột Y: Trạng thái cấu hình chính thức
-      'Chờ',                // Cột Z: Báo cáo
-      ''                    // Cột AA: Gửi thông tin cấu hình
+      row[1],               // Cột B (1): ID kỳ thi (Mã công việc)
+      schoolId,             // Cột C (2): ID trường
+      row[7],               // Cột D (3): Trường
+      row[6],               // Cột E (4): Khu vực
+      examType,             // Cột F (5): Loại kỳ thi (Loại công việc)
+      row[11],              // Cột G (6): Môn thi
+      row[10],              // Cột H (7): Khối
+      mockExamDate,         // Cột I (8): Ngày - giờ thi thử
+      row[19],              // Cột J (9): Ngày - giờ thi
+      '',                   // Cột K (10): Thời gian kết thúc bài thi
+      row[13],              // Cột L (11): Hình thức thi (cột N ở DATA thi)
+      examCategory,         // Cột M (12): Đề (Onluyen / Trường)
+      deadline,             // Cột N (13): Deadline
+      row[25],              // Cột O (14): Link đề gốc (cột Z ở DATA thi)
+      "",                   // Cột P (15): ID kỳ thi cấu hình
+      fileUrl,              // Cột Q (16): Link ID (URL file quản lý ID)
+      fileId,               // Cột R (17): ID file
+      exportReportTimes,    // Cột S (18): Ngày giờ xuất BC
+      row[8],               // Cột T (19): Kinh doanh (B2B)
+      '',                   // Cột U (20): Tên nhóm kinh doanh
+      '',                   // Cột V (21): Tự chọn
+      '',                   // Cột W (22): DS Môn đã xuất BC
+      '',                   // Cột X (23): TT xuất BC
+      'Chưa có',            // Cột Y (24): Trạng thái ID
+      'Chờ',                // Cột Z (25): Trạng thái check đề
+      'Chờ ID',             // Cột AA (26): Trạng thái cấu hình thi Test
+      'Chờ ID',             // Cột AB (27): Trạng thái cấu hình chính thức
+      'Chờ',                // Cột AC (28): Báo cáo
+      ''                    // Cột AD (29): Gửi thông tin cấu hình
     ];
   } catch (error) {
     Logger.log(`Lỗi xử lý dòng ${rowNumber}: ${error.message}`);
@@ -213,8 +216,8 @@ function processExamRow(row, rowNumber, dataMessage, mentionList, mockExamDate, 
 }
 
 /**
- * Tạo file copy từ template quản lý ID kỳ thi
- * @returns {{fileId: string, fileUrl: string}}
+- Tạo file copy từ template quản lý ID kỳ thi và cấp quyền Editor cho Service Account
+- @returns {{fileId: string, fileUrl: string}}
  */
 function createIdManagerFile(row) {
   const folder = DriveApp.getFolderById(ID_FOLDER_ID_MANAGER);
@@ -227,6 +230,10 @@ function createIdManagerFile(row) {
   const newFile = template.makeCopy(newFileName, folder);
   newFile.moveTo(folder);
 
+  // Cấp quyền Editor cho Service Account
+  const serviceAccountEmail = "zalo-bot@zalo-bot-504707.iam.gserviceaccount.com";
+  newFile.addEditor(serviceAccountEmail);
+
   return {
     fileId: newFile.getId(),
     fileUrl: newFile.getUrl()
@@ -234,9 +241,9 @@ function createIdManagerFile(row) {
 }
 
 /**
- * Thêm danh sách editor vào file
- * @param {string} fileId 
- * @param {string} editorsRaw - chuỗi email cách nhau dấu phẩy
+- Thêm danh sách editor vào file
+- @param {string} fileId 
+- @param {string} editorsRaw - chuỗi email cách nhau dấu phẩy
  */
 function addEditorsToFile(fileId, editorsRaw) {
   if (!editorsRaw) return;
@@ -257,9 +264,9 @@ function addEditorsToFile(fileId, editorsRaw) {
 }
 
 /**
- * Xử lý danh sách môn học → ghi vào các cột 1, 5, 9, 13,...
- * @param {Sheet} sheet 
- * @param {string} subjectsRaw 
+- Xử lý danh sách môn học → ghi vào các cột 1, 5, 9, 13,...
+- @param {Sheet} sheet 
+- @param {string} subjectsRaw 
  */
 function processSubjects(sheet, subjectsRaw) {
   if (!subjectsRaw) return;
@@ -284,10 +291,10 @@ function processSubjects(sheet, subjectsRaw) {
 }
 
 /**
- * Xử lý khối lớp: đổi tên sheet đầu + copy sheet cho các khối còn lại
- * @param {Spreadsheet} ss 
- * @param {Sheet} firstSheet 
- * @param {string} gradesRaw 
+- Xử lý khối lớp: đổi tên sheet đầu + copy sheet cho các khối còn lại
+- @param {Spreadsheet} ss 
+- @param {Sheet} firstSheet 
+- @param {string} gradesRaw 
  */
 function processGrades(ss, firstSheet, gradesRaw) {
   if (!gradesRaw) return;
@@ -308,8 +315,8 @@ function processGrades(ss, firstSheet, gradesRaw) {
 }
 
 /**
- * Format lại chuỗi thời gian xuất báo cáo (cột T)
- * Thêm 30 phút vào giờ kết thúc của khung giờ CUỐI CÙNG
+- Format lại chuỗi thời gian xuất báo cáo (cột T)
+- Thêm 30 phút vào giờ kết thúc của khung giờ CUỐI CÙNG
  */
 function formatExportReportTimes(rawTimes) {
   if (!rawTimes) return "";
@@ -357,7 +364,7 @@ function formatExportReportTimes(rawTimes) {
 }
 
 /**
- * Gửi thông báo Teams cho trưởng phòng / quản lý khi có kỳ thi được chuyển sang theo dõi
+- Gửi thông báo Teams cho trưởng phòng / quản lý khi có kỳ thi được chuyển sang theo dõi
  */
 function sendTeamsMessageAsignToManager(mentionList, dataMessage) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -423,7 +430,7 @@ function sendTeamsMessageAsignToManager(mentionList, dataMessage) {
 }
 
 /**
- * Ghi dữ liệu mới vào sheet đích (bắt đầu từ cột B)
+- Ghi dữ liệu mới vào sheet đích (bắt đầu từ cột B)
  */
 function appendToTargetSheet(targetSheet, dataRows) {
   const lastRow = getLastDataRowInColumn(targetSheet);
@@ -434,7 +441,7 @@ function appendToTargetSheet(targetSheet, dataRows) {
 }
 
 /**
- * Cập nhật cột W (Chuyển Data) thành "Đã chuyển" cho các ID trong danh sách
+- Cập nhật cột W (Chuyển Data) thành "Đã chuyển" cho các ID trong danh sách
  */
 function updateStatusInManagerFile(ids) {
   try {

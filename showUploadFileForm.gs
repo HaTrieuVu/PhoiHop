@@ -1,12 +1,22 @@
 function showUploadFileForm() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-  const sourceSheet = ss.getSheetById(FOLLOW_EXAMS_SHEET_ID);
+  const sourceSheet = ss.getSheetById(FOLLOW_EXAMS_SHEET_ID) || ss.getSheetByName(FOLLOW_EXAMS_SHEET_NAME);
   const sourceLastRow = sourceSheet.getLastRow();
-  const examValues = sourceSheet.getRange("B3:Y" + sourceLastRow).getValues();
-  const exams = examValues
-    .filter(row => row[0] !== "" && typeof row[0] === "string" && row[23] !== "Done" && row[23] !== "Ko xử lý")
-    .map(row => row[0].trim());
+
+  let exams = [];
+  if (sourceLastRow >= 3) {
+    const colBIdx = COL_FOLLOW_EXAMS.ID_KY_THI;       // Cột B (1)
+    const colACIdx = COL_FOLLOW_EXAMS.TRANG_THAI_TONG; // Cột AC (28)
+    const examValues = sourceSheet.getRange(3, 1, sourceLastRow - 2, colACIdx + 1).getValues();
+
+    exams = examValues
+      .filter(row => {
+        const examCode = String(row[colBIdx] || '').trim();
+        const status = String(row[colACIdx] || '').trim();
+        return examCode !== '' && status !== 'Done' && status !== 'Ko xử lý';
+      })
+      .map(row => String(row[colBIdx]).trim());
+  }
 
   const html = HtmlService.createHtmlOutput(`
     <!DOCTYPE html>

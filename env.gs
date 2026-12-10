@@ -16,7 +16,7 @@ const TEAMS_TARGET_GROUP_NAME = 'TEST BOT';
 const EXAM_MANAGER_FILE_ID  = '1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs';   // sheet test(thay bằng sheet product):  https://docs.google.com/spreadsheets/d/1Gb8bjESCG7fupUVFEvAojNjOobzrKhTr23iu4GaQ9zs/edit?gid=1059432895#gid=1059432895
 const EXAM_MANAGER_SHEET_ID = '1059432895';                               // id của file "1.1 Chi tiết kì thi"
 const TEAMS_EMAIL_RECIVER_ERROR_MESSAGE = 'thambt@edmicro.vn';
-const TEMPLATE_FILE_DOWNLOAD_REPORT = '17H-wuo0tuljPpHZeSn3_iqaY47d7Xt-AmV46wP6jxvk';
+const TEMPLATE_FILE_DOWNLOAD_REPORT = '17H-wuo0tuljPpHZeSn3_iqaY47d7Xt-AmV46wP6jxvk'; // template báo cáo thô
 const TEMPLATE_SHEET_DOWNLOAD_REPORT = '0';
 const ACC_SHEET_NAME = 'Danh sách HS toàn trường';
 const REPORT_STD_LIST_SHEET_ID = '287227908';
@@ -34,9 +34,11 @@ const KHOA_HOC_GID = '701293528';
 const SUMMARY_GID = '433707677';
 const STATISTICS_GID = '1464445360';
 
-const WEBHOOK_GET_DATA_CAU_HINH = 'http://54.179.87.223/api/de-thi'; // api lấy cấu hình của kỳ thi
+const WEBHOOK_GET_DATA_CAU_HINH = 'http://54.179.87.223/api/v2/de-thi'; // api lấy cấu hình của kỳ thi
 const WEBHOOK_POST_THU_TU = 'http://54.179.87.223/api/v2/thu-tu'; // API đẩy thứ tự câu hỏi trước giờ thi 5 phút
+const WEBHOOK_GET_BAO_CAO_TRANG_THAI = 'http://54.179.87.223/api/v2/bao-cao'; // API kiểm tra trạng thái báo cáo sau giờ kết thúc thi 1 tiếng
 const API_TOKEN_CAU_HINH = 'XwpRIl9EaxrHf3haxQd9txBwjA98UE_y';       // X-Api-Token xác thực API lấy cấu hình
+const ID_FOLDER_BAO_CAO_LUU_TRU = '13DIFHPb129X8lvmQXFEo7Ndidx5JfgPM';     // Folder lưu trữ file báo cáo
 const VIEW_ANSWER = {
     0: "Không cho xem kết quả",
     1: "Chỉ cho xem kết quả tổng hợp",
@@ -60,14 +62,28 @@ const ROW_FOLLOW_EXAMS_START = 3;
 
 // Khai báo các cột trong sheet "Theo dõi" (0-based: A=0)
 const COL_FOLLOW_EXAMS = {
-    TEN_TRUONG:             3,  // Cột D: Tên trường → làm tên folder chính
-    KHOI:                   7,  // Cột H: Khối (10, 11, 12...) → tạo subfolder "Khối XX"
-    NGAY_THI:               9,  // Cột J: Ngày (lấy ngày đầu tiên) → tạo folder ngày
-    LOAI:                   11, // Cột L: Loại → chỉ xử lý khi = "Trường"
-    LINK_FOLDER:            13, // Cột N: Ghi link folder cha vào đây
-    ID_KY_THI_CAU_HINH:     14, // Cột O: ID kỳ thi cấu hình
-    LINK_ID:                15, // Cột P: Link file ID bài thi
-    NHOM_KD:                19, // Cột T: Tên nhóm kinh doanh nhận thông báo Teams
-    GUI_THONG_TIN_CAU_HINH: 27, // Cột AA: Trạng thái gửi thông tin cấu hình (Chờ gửi / Đã gửi / Gửi lỗi)
-    NOI_DUNG_CAU_HINH_CU:   47  // Cột AU: Lưu nội dung tin nhắn cấu hình đã gửi lần trước để so sánh diff
+    ID_KY_THI:                  1,  // Cột B (1): Mã kỳ thi (VD: TRUONG - 034)
+    ID_TRUONG:                  2,  // Cột C (2): ID trường (schoolId)
+    TEN_TRUONG:                 3,  // Cột D (3): Tên trường
+    MON_THI:                    6,  // Cột G (1-based: 7) - Danh sách môn thi đăng ký
+    KHOI:                       7,  // Cột H (7): Khối (10, 11, 12...)
+    NGAY_THI:                   9,  // Cột J (9): Ngày thi
+    THOI_GIAN_KET_THUC_BAI_THI: 10, // Cột K (10): Thời gian kết thúc bài thi (Danh sách MON, endTime, testId)
+    LOAI:                       12, // Cột M (12): Đề → chỉ xử lý khi = "Trường"
+    LINK_FOLDER:                14, // Cột O (14): Link đề gốc / Link folder cha
+    ID_KY_THI_CAU_HINH:         15, // Cột P (15): ID kỳ thi cấu hình (examId)
+    LINK_ID:                    16, // Cột Q (16): Link file ID bài thi
+    NHOM_KD:                    20, // Cột U (20): Tên nhóm kinh doanh nhận thông báo Teams
+    MON_DA_CO_BAO_CAO:          22, // Cột W (22): DS Môn đã xuất BC (VD: TOAN, SINH)
+    TT_XUAT_BC:                 23, // Cột X (1-based: 24) - Trạng thái xuất BC ("Sẵn sàng xuất BC", "Đã xuất BC", "Lỗi xuất BC")
+    TRANG_THAI_TONG:            28, // Cột AC (1-based: 29) - Báo cáo ("Done"...)
+    GUI_THONG_TIN_CAU_HINH:     29, // Cột AD (29): Gửi thông tin cấu hình
+    ID_FILE_TEMPLATE_BC:        32, // Cột AG (32): ID file template BC
+    ID_FILE_TK:                 35, // Cột AJ (35): ID file TK
+    URL_FILE_TK:                36, // Cột AK (36): Url file TK
+    URL_FILE_BC_TAI_VE:         38, // Cột AM (38): Url File BC tải về
+    ID_FILE_BC_TAI_VE:          39, // Cột AN (39): ID file BC tải về
+    FILE_BAO_CAO_LUU_TRU:       40, // Cột AO (40): File báo cáo thi lưu trữ (dùng chung cho tất cả các môn của dòng)
+    FILE_BAO_CAO_THI:           41, // Cột AP: File báo cáo thi (bản copy values lưu trong ID_FOLDER_REPORT_DOWNLOAD_MANAGER)
+    NOI_DUNG_CAU_HINH_CU:       50  // Cột AY (50): msg sent - Nội dung tin nhắn cấu hình đã gửi lần trước
 };

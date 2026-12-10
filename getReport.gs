@@ -14,18 +14,18 @@ function getReport() {
   const fileName = spreadsheet.getName();
   const sheetName = sourceSheet.getName();
 
-  // Lấy dữ liệu từ A2:AM (39 cột, đủ đến cột AM - index 38)
+  // Lấy dữ liệu từ A2:AN (40 cột, đủ đến cột AN - index 39)
   const lastRow = sourceSheet.getLastRow();
   if (lastRow < 2) return;
 
-  const rawData = sourceSheet.getRange(2, 1, lastRow - 1, 39).getValues();
+  const rawData = sourceSheet.getRange(2, 1, lastRow - 1, 40).getValues();
 
   const now = new Date();
   const sourceData = rawData.filter(row => 
     row[1] !== '' &&                                  // cột B (1): ID kỳ thi
-    row[17] instanceof Date && row[17] <= now &&      // cột R (17): Ngày giờ xuất BC
-    String(row[27]).trim().toLowerCase() === 'chờ' && // cột AB (27): Báo cáo
-    row[37] === ''                                    // cột AL (37): Url File BC tải về
+    row[18] instanceof Date && row[18] <= now &&      // cột S (18): Ngày giờ xuất BC
+    String(row[28]).trim().toLowerCase() === 'chờ' && // cột AC (28): Báo cáo
+    row[38] === ''                                    // cột AM (38): Url File BC tải về
   );
 
   if (sourceData.length === 0) {
@@ -37,10 +37,10 @@ function getReport() {
 
   for (let i = 0; i < sourceData.length; i++) {
     const row = sourceData[i];
-    const idStatus = String(row[23] || '').trim();        // cột X (23): Trạng thái ID
-    const checkDeThi = String(row[24] || '').trim();      // cột Y (24): Trạng thái check đề
-    const examTestStatus = String(row[25] || '').trim();  // cột Z (25): Trạng thái cấu hình thi Test
-    const examStatus = String(row[26] || '').trim();      // cột AA (26): Trạng thái cấu hình chính thức
+    const idStatus = String(row[24] || '').trim();        // cột Y (24): Trạng thái ID
+    const checkDeThi = String(row[25] || '').trim();      // cột Z (25): Trạng thái check đề
+    const examTestStatus = String(row[26] || '').trim();  // cột AA (26): Trạng thái cấu hình thi Test
+    const examStatus = String(row[27] || '').trim();      // cột AB (27): Trạng thái cấu hình chính thức
 
     let errorsCheck = false;
 
@@ -57,7 +57,7 @@ function getReport() {
     const examID = row[1];      // cột B (1): ID kỳ thi
     const schoolName = row[3];  // cột D (3): Trường
     const rowIndexInSheet = rawData.indexOf(row) + 2; // vị trí thật trong sheet (dòng 2 trở đi)
-    const cellAddress = `AL${rowIndexInSheet}`;       // cột AL: Url File BC tải về
+    const cellAddress = `AM${rowIndexInSheet}`;       // cột AM: Url File BC tải về
 
     if (errorsCheck) {
       const rowMessage = {
@@ -71,8 +71,8 @@ function getReport() {
       continue;
     }
 
-    const typeReport = row[29]; // cột AD (29): Loại BC
-    const fileID = row[16];     // cột Q (16): ID file
+    const typeReport = row[30]; // cột AE (30): Loại BC
+    const fileID = row[17];     // cột R (17): ID file
 
     try {
       // Mở file chứa ID và lấy DS các sheet
@@ -91,10 +91,10 @@ function getReport() {
           SpreadsheetApp.flush();
           Utilities.sleep(5000);
           
-          // Chờ cho đến khi URL báo cáo xuất hiện trong ô (cột AL = cột thứ 38)
+          // Chờ cho đến khi URL báo cáo xuất hiện trong ô (cột AM = cột thứ 39)
           let reportUrl = '';
           do {
-            reportUrl = sourceSheet.getRange(rowIndexInSheet, 38).getRichTextValue().getLinkUrl();
+            reportUrl = sourceSheet.getRange(rowIndexInSheet, 39).getRichTextValue().getLinkUrl();
             if (!reportUrl) Utilities.sleep(5000);
             SpreadsheetApp.flush();
           } while (!reportUrl);
@@ -136,8 +136,8 @@ function getReport() {
         }
       });
 
-      sourceSheet.getRange(rowIndexInSheet, 39).setValue(reportIds.join(', ')); // cột AM (39): ID file BC tải về
-      sourceSheet.getRange(rowIndexInSheet, 28).setValue('Đã tải BC');          // cột AB (28): Báo cáo
+      sourceSheet.getRange(rowIndexInSheet, 40).setValue(reportIds.join(', ')); // cột AN (40): ID file BC tải về
+      sourceSheet.getRange(rowIndexInSheet, 29).setValue('Đã tải BC');          // cột AC (29): Báo cáo
       SpreadsheetApp.flush();
     } catch (err) {
       Logger.log(`Lỗi tạo BC tại dòng ${rowIndexInSheet}: ${err}`);

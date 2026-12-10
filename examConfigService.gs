@@ -1187,13 +1187,159 @@ function getOrCreateExamReportSpreadsheet(followSheet, rowIndex, rowValues, apiE
 }
 
 /**
+ * 1. Đổ danh sách học sinh từ File TK (Cột AJ hoặc Cột AK) vào sheet "Danh sách HS" của file báo cáo
+ *    - Lọc đúng theo Khối (cột H trên sheet Theo dõi, VD: "12" -> "Lớp 12")
+ *    - Giữ nguyên công thức cột H ("Không thi") và các cột điểm từ cột I trở đi trên template
+ */
+function populateStudentListFromAccountFile(reportSs, rowValues) {
+    const stdSheet = reportSs.getSheetById(Number(REPORT_STD_LIST_SHEET_ID)) || reportSs.getSheetByName("Danh sách HS");
+    if (!stdSheet) return;
+
+    const colAKIdx = (typeof COL_FOLLOW_EXAMS.URL_FILE_TK !== 'undefined') ? COL_FOLLOW_EXAMS.URL_FILE_TK : 36;
+    const colAJIdx = (typeof COL_FOLLOW_EXAMS.ID_FILE_TK !== 'undefined') ? COL_FOLLOW_EXAMS.ID_FILE_TK : 35;
+    const tkRaw = String(rowValues[colAKIdx] || rowValues[colAJIdx] || '').trim();
+
+    const accFileId = extractSpreadsheetId(tkRaw);
+    if (!accFileId) {
+        Logger.log("⚠️ Không tìm thấy ID/URL File TK ở cột AJ hoặc AK.");
+        return;
+    }
+
+    const accSs = SpreadsheetApp.openById(accFileId);
+    const accSheet = accSs.getSheetByName(ACC_SHEET_NAME) || accSs.getSheets()[0];
+    if (!accSheet) return;
+
+    const accLastRow = accSheet.getLastRow();
+    if (accLastRow < 7) return;
+
+    const accData = accSheet.getRange(7, 1, accLastRow - 6, 7).getValues();
+    let khoiStr = String(rowValues[COL_FOLLOW_EXAMS.KHOI] || '').replace(/khối/i, '').trim();
+    if (khoiStr.startsWith('0') && khoiStr.length > 1) {
+        khoiStr = khoiStr.replace(/^0+/, '');
+    }
+
+    let filteredAccData = accData;
+    if (khoiStr) {
+        const targetClassName = 'Lớp ' + khoiStr;
+        const matched = accData.filter(r => String(r[4] || '').trim().toLowerCase() === targetClassName.toLowerCase());
+        if (matched.length > 0) {
+            filteredAccData = matched;
+        }
+    }
+
+    const oldLastRow = stdSheet.getLastRow();
+    if (oldLastRow >= 3) {
+        stdSheet.getRange(3, 1, oldLastRow - 2, 7).clearContent();
+    }
+
+    if (filteredAccData.length > 0) {
+        stdSheet.getRange(3, 1, filteredAccData.length, 7).setValues(filteredAccData);
+    }
+}
+
+/**
+ * 2. Đồng bộ 3 sheet tổng hợp ("Danh sách HS", "Phổ điểm các môn", "Thống kê") trên file lưu trữ (cột AO)
+ *    Giữ nguyên toàn bộ công thức gốc của template (chỉ thay 'Bài thi Temp' -> tên sheet môn & gắn XLOOKUP/HYPERLINK)
+ */
+function syncReportSummarySheetsFromTemplate(reportSs, rowValues) {
+    // Bước 1: Đảm bảo "Danh sách HS" luôn có đủ danh sách học sinh từ File TK (cột AK / AJ)
+    populateStudentListFromAccountFile(reportSs, rowValues);
+
+    const stdSheet = reportSs.getSheetById(Number(REPORT_STD_LIST_SHEET_ID)) || reportSs.getSheetByName("Danh sách HS");
+    const summarySheet = reportSs.getSheetById(Number(REPORT_SUMMARY_SHEET_ID)) || reportSs.getSheetByName("Thống kê");
+    const distSheet = reportSs.getSheetById(Number(PD_GID)) || reportSs.getSheetByName("Phổ điểm các môn");
+
+    const excludedNames = new Set(["Thống kê", "Danh sách HS", "Phổ điểm các môn", "Bài thi Temp"]);
+    const subjectSheets = reportSs.getSheets().filter(sh => !excludedNames.has(sh.getName()));
+    if (subjectSheets.length === 0) return;
+
+    // Tiêu đề sheet Thống kê (ô A1)
+    if (summarySheet) {
+        const schoolName = String(rowValues[COL_FOLLOW_EXAMS.TEN_TRUONG] || '').trim();
+        const khoiRaw = String(rowValues[COL_FOLLOW_EXAMS.KHOI] || '').trim();
+        const classBlock = khoiRaw ? (khoiRaw.toLowerCase().startsWith('khối') ? khoiRaw : `Khối ${khoiRaw}`) : '';
+        summarySheet.getRange('A1').setValue(`THI KHẢO SÁT ${classBlock} TRƯỜNG ${schoolName}`.replace(/\s+/g, ' ').trim());
+        summarySheet.getRange('A4:B20').clearContent();
+    }
+
+    // Nếu số môn > 2, nhân bản khối mẫu 33 dòng trên "Phổ điểm các môn" và cụm 3 cột trên "Thống kê"
+    if (distSheet && subjectSheets.length > 2) {
+        for (let i = 2; i < subjectSheets.length; i++) {
+            const targetRow = 3 + 33 * i;
+            if (!String(distSheet.getRange(targetRow, 1).getValue() || '').trim()) {
+                const needRows = targetRow + 33;
+                if (distSheet.getMaxRows() < needRows) {
+                    distSheet.insertRowsAfter(distSheet.getMaxRows(), needRows - distSheet.getMaxRows());
+                }
+                distSheet.getRange(36, 1, 33, 24).copyTo(distSheet.getRange(targetRow, 1));
+            }
+        }
+    }
+
+    if (summarySheet && subjectSheets.length > 2) {
+        for (let i = 2; i < subjectSheets.length; i++) {
+            const targetCol = 9 + i * 3;
+            if (!String(summarySheet.getRange(3, targetCol).getValue() || '').trim()) {
+                if (summarySheet.getMaxColumns() < targetCol + 2) {
+                    summarySheet.insertColumnsAfter(summarySheet.getMaxColumns(), (targetCol + 2) - summarySheet.getMaxColumns());
+                }
+                summarySheet.getRange(2, 12, summarySheet.getMaxRows() - 1, 3)
+                    .copyTo(summarySheet.getRange(2, targetCol));
+            }
+        }
+    }
+
+    // Cập nhật từng môn vào: "Phổ điểm các môn", "Thống kê", và "Danh sách HS"
+    subjectSheets.forEach((sh, index) => {
+        const newSheetName = sh.getName();
+        const subjectName = newSheetName.replace(/^Bài thi\s+/i, '').trim();
+        const gid = sh.getSheetId();
+        const targetRow = 3 + 33 * index;
+
+        // A. Sheet "Phổ điểm các môn": Chỉ cần gán tên sheet vào B3, B36... (các công thức INDIRECT & Điểm TB tự chạy)
+        if (distSheet) {
+            distSheet.getRange(targetRow, 2).setValue(newSheetName);
+        }
+
+        // B. Sheet "Thống kê": Cập nhật HYPERLINK cột A, B và cụm 3 cột thống kê bên phải (9 + index*3)
+        if (summarySheet) {
+            const summaryRow = 4 + index;
+            const participantCol = 9 + index * 3;
+            const averageScoreCol = 11 + index * 3;
+
+            summarySheet.getRange(summaryRow, 1).setFormula(`=HYPERLINK("#gid=${gid}"; "${newSheetName}")`);
+            summarySheet.getRange(summaryRow, 2).setFormula(`=HYPERLINK("#gid=${PD_GID}&range=C${targetRow}"; "PĐ ${subjectName}")`);
+            summarySheet.getRange(2, participantCol).setValue(newSheetName);
+            summarySheet.getRange(5, participantCol).setFormula(`=ARRAYFORMULA(IF(E5:E=""; ""; IFERROR(COUNTIFS('${newSheetName}'!$E:$E; E5:E); 0)))`);
+            summarySheet.getRange(4, averageScoreCol).setFormula(`=IFERROR(ROUND(AVERAGE('${newSheetName}'!$K:$K);2);"")`);
+
+            const oldFormula = summarySheet.getRange(5, averageScoreCol).getFormula();
+            if (oldFormula) {
+                summarySheet.getRange(5, averageScoreCol).setFormula(oldFormula.replace(/'Bài thi Temp'/g, `'${newSheetName}'`));
+            }
+        }
+
+        // C. Sheet "Danh sách HS": Gắn công thức XLOOKUP theo tài khoản từ cột I (cột 9) trở đi
+        if (stdSheet) {
+            const examStdListCol = 9 + index;
+            if (stdSheet.getMaxColumns() < examStdListCol) {
+                stdSheet.insertColumnsAfter(stdSheet.getMaxColumns(), examStdListCol - stdSheet.getMaxColumns());
+            }
+            stdSheet.getRange(2, examStdListCol).setFormula(
+                `={ "${newSheetName}"; ARRAYFORMULA(XLOOKUP($G$3:$G;'${newSheetName}'!$C:$C;'${newSheetName}'!K:K;"")) }`
+            );
+        }
+    });
+}
+
+/**
  * Tạo hoặc cập nhật sheet "Bài thi <Tên môn>" trong file báo cáo lưu trữ:
  * - Nhân bản từ sheet "Bài thi Temp"
  * - Gộp các câu con có cùng question_id (VD: Câu 13a, 13b, 13c, 13d -> gộp thành "Câu 13" ở dòng 5)
  * - Tính tỷ lệ % đúng từng câu ở dòng 4 (ô L4 trở đi)
  * - Đổ danh sách học sinh & tô màu đáp án Đ (xanh), S (đỏ), B (vàng) từ dòng 6
  */
-function buildSubjectReportSheet(reportSs, reportData) {
+function buildSubjectReportSheet(reportSs, reportData, rowValues) {
     const tests = Array.isArray(reportData.tests) ? reportData.tests : [];
     if (tests.length === 0) {
         throw new Error("Response chi tiết báo cáo không có dữ liệu mảng tests.");
@@ -1203,12 +1349,11 @@ function buildSubjectReportSheet(reportSs, reportData) {
     const subjectName = String(testObj.subject_name || testObj.subject_code || 'Môn thi').trim();
     const targetSheetName = `Bài thi ${subjectName}`;
 
-    const tempSheet = reportSs.getSheetByName("Bài thi Temp");
+    const tempSheet = reportSs.getSheetById(Number(REPORT_TEMP_SHEET_ID)) || reportSs.getSheetByName("Bài thi Temp");
     if (!tempSheet) {
         throw new Error('Không tìm thấy sheet mẫu "Bài thi Temp" trong file template BC.');
     }
 
-    // Nếu sheet môn đã tồn tại (trường hợp chạy lại) thì xóa để tạo mới sạch sẽ
     const existingSubjectSheet = reportSs.getSheetByName(targetSheetName);
     if (existingSubjectSheet) {
         reportSs.deleteSheet(existingSubjectSheet);
@@ -1216,7 +1361,6 @@ function buildSubjectReportSheet(reportSs, reportData) {
 
     const sheet = tempSheet.copyTo(reportSs);
     sheet.setName(targetSheetName);
-    // Đưa sheet mới về cuối danh sách sheet
     reportSs.setActiveSheet(sheet);
     reportSs.moveActiveSheet(reportSs.getNumSheets());
 
@@ -1225,7 +1369,6 @@ function buildSubjectReportSheet(reportSs, reportData) {
     const numQuestions = columnsMeta.length;
     const numStudents = students.length;
 
-    // 1. Ghi thông tin tổng quan phía trên
     sheet.getRange("B2").setValue(targetSheetName);
     sheet.getRange("I2").setValue(numStudents);
 
@@ -1235,23 +1378,18 @@ function buildSubjectReportSheet(reportSs, reportData) {
         sheet.getRange("I3").setValue(0);
     }
 
-    // 2. Xử lý tiêu đề câu hỏi (dòng 5) và tỷ lệ đúng từng câu (dòng 4) từ cột L (cột 12) trở đi
     if (numQuestions > 0) {
-        const startCol = 12; // Cột L = 12
-
-        // Đảm bảo sheet đủ số cột cần thiết
+        const startCol = 12;
         const requiredMaxCol = startCol + numQuestions - 1;
         const currentMaxCol = sheet.getMaxColumns();
         if (currentMaxCol < requiredMaxCol) {
             sheet.insertColumnsAfter(currentMaxCol, requiredMaxCol - currentMaxCol);
         }
 
-        // Nhãn "Tỉ lệ đúng từng câu" tại L3
         sheet.getRange(3, startCol).setValue("Tỉ lệ đúng từng câu")
             .setFontColor("#D9534F")
             .setFontWeight("bold");
 
-        // Xây dựng dòng 5 (tên câu) và xác định các nhóm câu có cùng question_id (13a, 13b, 13c, 13d -> Câu 13)
         const row5Labels = [];
         const mergeGroups = [];
         let idx = 0;
@@ -1273,7 +1411,6 @@ function buildSubjectReportSheet(reportSs, reportData) {
             }
 
             if (endIdx > idx) {
-                // Cắt bỏ hậu tố chữ cái a/b/c/d ở cuối (VD: "Câu 13a" -> "Câu 13")
                 const baseLabel = String(colItem.label || '').replace(/[a-zA-Z]+$/, '').trim();
                 row5Labels.push(baseLabel);
                 for (let k = idx + 1; k <= endIdx; k++) {
@@ -1290,7 +1427,6 @@ function buildSubjectReportSheet(reportSs, reportData) {
             idx = endIdx + 1;
         }
 
-        // Ghi & định dạng dòng 5 (Header tên câu)
         const row5Range = sheet.getRange(5, startCol, 1, numQuestions);
         row5Range.setValues([row5Labels])
             .setBackground("#9FC5E8")
@@ -1299,12 +1435,10 @@ function buildSubjectReportSheet(reportSs, reportData) {
             .setVerticalAlignment("middle")
             .setBorder(true, true, true, true, true, true);
 
-        // Thực hiện gộp ô (merge) cho các câu nhiều ý con như Câu 13, 14, 15, 16...
         for (const grp of mergeGroups) {
             sheet.getRange(5, grp.startCol, 1, grp.numCols).merge();
         }
 
-        // Ghi công thức tính % trả lời đúng ("Đ") ở dòng 4 (L4 trở đi)
         const row4Formulas = [];
         for (let c = 0; c < numQuestions; c++) {
             const colLetter = columnIndexToLetter(startCol + c);
@@ -1328,25 +1462,24 @@ function buildSubjectReportSheet(reportSs, reportData) {
             .setBorder(true, true, true, true, true, true);
     }
 
-    // 3. Đổ dữ liệu từng học sinh từ dòng 6 trở đi
     if (numStudents > 0) {
-        const totalCols = 10 + numQuestions; // Cột B (2) đến cột K (11) là 10 cột + numQuestions
+        const totalCols = 10 + numQuestions;
         const tableRows = [];
         const answerBgColors = [];
 
         for (let sIdx = 0; sIdx < numStudents; sIdx++) {
             const st = students[sIdx];
             const rowArr = [
-                sIdx + 1,                                         // B: STT
-                st.user_name || "",                               // C: Tài khoản
-                st.display_name || class_id || "",                // D: Họ và tên
-                st.class_name || "",                              // E: Lớp
-                Number(st.question_count || 0),                   // F: Tổng câu hỏi
-                Number(st.correct_count || 0),                    // G: Đúng
-                Number(st.incorrect_count || 0),                  // H: Sai
-                Number(st.skip_count || 0),                       // I: Bỏ qua
-                formatDurationVietnamese(st.duration_seconds),    // J: Thời gian làm bài
-                Number(st.score !== undefined ? st.score : 0)     // K: Điểm
+                sIdx + 1,
+                st.user_name || "",
+                st.display_name || st.class_id || "",
+                "", // Cột E (Lớp): sẽ gán công thức XLOOKUP theo tài khoản ở sheet "Danh sách HS"
+                Number(st.question_count || 0),
+                Number(st.correct_count || 0),
+                Number(st.incorrect_count || 0),
+                Number(st.skip_count || 0),
+                formatDurationVietnamese(st.duration_seconds),
+                Number(st.score !== undefined ? st.score : 0)
             ];
 
             const ansArr = Array.isArray(st.answers) ? st.answers : [];
@@ -1356,15 +1489,10 @@ function buildSubjectReportSheet(reportSs, reportData) {
                 const ansVal = String(ansArr[qIdx] !== undefined && ansArr[qIdx] !== null ? ansArr[qIdx] : '').trim();
                 rowArr.push(ansVal);
 
-                if (ansVal === "Đ") {
-                    rowColors.push("#34A853"); // Xanh lá
-                } else if (ansVal === "S") {
-                    rowColors.push("#EA4335"); // Đỏ
-                } else if (ansVal === "B") {
-                    rowColors.push("#FBBC04"); // Vàng
-                } else {
-                    rowColors.push("#FFFFFF");
-                }
+                if (ansVal === "Đ") rowColors.push("#34A853");
+                else if (ansVal === "S") rowColors.push("#EA4335");
+                else if (ansVal === "B") rowColors.push("#FBBC04");
+                else rowColors.push("#FFFFFF");
             }
 
             tableRows.push(rowArr);
@@ -1376,19 +1504,27 @@ function buildSubjectReportSheet(reportSs, reportData) {
             .setVerticalAlignment("middle")
             .setBorder(true, true, true, true, true, true);
 
-        // Căn lề & định dạng số cột thông tin học sinh (B..K)
-        sheet.getRange(6, 2, numStudents, 1).setHorizontalAlignment("center"); // STT
-        sheet.getRange(6, 5, numStudents, 5).setHorizontalAlignment("center"); // Lớp, Tổng, Đúng, Sai, Bỏ qua
-        sheet.getRange(6, 10, numStudents, 1).setHorizontalAlignment("right"); // Thời gian làm bài
-        sheet.getRange(6, 11, numStudents, 1).setNumberFormat("0.00").setHorizontalAlignment("right"); // Điểm
+        // Gắn công thức XLOOKUP cột E (Lớp) từ sheet "Danh sách HS" theo Tài khoản ở cột C
+        const classFormulas = Array.from({ length: numStudents }, (_, idx) => [
+            `=IF(C${6 + idx}="";"";XLOOKUP(C${6 + idx};'Danh sách HS'!$G$3:$G;'Danh sách HS'!$F$3:$F;""))`
+        ]);
+        sheet.getRange(6, 5, numStudents, 1).setFormulas(classFormulas);
 
-        // Tô màu và căn giữa vùng đáp án từng câu (từ cột L trở đi)
+        sheet.getRange(6, 2, numStudents, 1).setHorizontalAlignment("center");
+        sheet.getRange(6, 5, numStudents, 5).setHorizontalAlignment("center");
+        sheet.getRange(6, 10, numStudents, 1).setHorizontalAlignment("right");
+        sheet.getRange(6, 11, numStudents, 1).setNumberFormat("0.00").setHorizontalAlignment("right");
+
         if (numQuestions > 0) {
             sheet.getRange(6, 12, numStudents, numQuestions)
                 .setBackgrounds(answerBgColors)
                 .setHorizontalAlignment("center")
                 .setFontWeight("bold");
         }
+    }
+
+    if (rowValues) {
+        syncReportSummarySheetsFromTemplate(reportSs, rowValues);
     }
 
     SpreadsheetApp.flush();
@@ -1536,79 +1672,317 @@ function scheduleExamReportTriggersFromColK(followSheetName, followRowIndex, exa
  * Nếu cột AP đã có link/file cũ thì xóa bỏ trước khi tạo bản mới.
  */
 function exportValueOnlyReportToDownloadFolder(followSheet, rowIndex, archiveSs) {
-    const folderId = typeof ID_FOLDER_REPORT_DOWNLOAD_MANAGER !== 'undefined'
-        ? String(ID_FOLDER_REPORT_DOWNLOAD_MANAGER).trim()
-        : '';
-    if (!folderId) {
-        throw new Error("Chưa cấu hình ID_FOLDER_REPORT_DOWNLOAD_MANAGER trong env.gs.");
-    }
+    const folderId = String(ID_FOLDER_REPORT_DOWNLOAD_MANAGER || '').trim();
+    if (!folderId) throw new Error("Chưa cấu hình ID_FOLDER_REPORT_DOWNLOAD_MANAGER trong env.gs.");
 
-    const colAP1Based = (typeof COL_FOLLOW_EXAMS.FILE_BAO_CAO_THI !== 'undefined')
-        ? COL_FOLLOW_EXAMS.FILE_BAO_CAO_THI + 1
-        : 42; // Cột AP (0-based = 41)
-
+    const colAP1Based = COL_FOLLOW_EXAMS.FILE_BAO_CAO_THI + 1;
     const colAPCell = followSheet.getRange(rowIndex, colAP1Based);
     const oldLinkOrId = String(colAPCell.getValue() || '').trim();
 
-    // 1. Xóa link cũ ở cột AP và đưa file cũ trên Drive vào thùng rác (nếu có)
     if (oldLinkOrId) {
         colAPCell.clearContent();
         SpreadsheetApp.flush();
-
         const oldFileId = extractSpreadsheetId(oldLinkOrId);
         if (oldFileId) {
-            try {
-                DriveApp.getFileById(oldFileId).setTrashed(true);
-                Logger.log(`🗑️ Đã xóa file báo cáo cũ ở cột AP (${oldFileId})`);
-            } catch (trashErr) {
-                Logger.log(`⚠️ Không thể xóa file cũ (${oldFileId}): ${trashErr.message}`);
+            try { DriveApp.getFileById(oldFileId).setTrashed(true); } catch (e) {}
+        }
+    }
+
+    const archiveFile = DriveApp.getFileById(archiveSs.getId());
+    const targetFolder = DriveApp.getFolderById(folderId);
+    const downloadFileName = archiveSs.getName().replace(/\s*\(lưu trữ\)\s*$/i, '').trim();
+
+    const copiedFile = archiveFile.makeCopy(downloadFileName, targetFolder);
+    copiedFile.moveTo(targetFolder);
+    try { copiedFile.addEditor("zalo-bot@zalo-bot-504707.iam.gserviceaccount.com"); } catch (e) {}
+
+    const valueOnlySs = SpreadsheetApp.openById(copiedFile.getId());
+    const excludedNames = new Set(["Thống kê", "Danh sách HS", "Phổ điểm các môn", "Bài thi Temp"]);
+    const subjectCount = valueOnlySs.getSheets().filter(sh => !excludedNames.has(sh.getName())).length;
+
+    // Xóa cột/dòng thừa của các môn chưa thi trên bản tải về (AP) giống luồng cũ
+    if (subjectCount > 0) {
+        const stdSheet = valueOnlySs.getSheetById(Number(REPORT_STD_LIST_SHEET_ID)) || valueOnlySs.getSheetByName("Danh sách HS");
+        if (stdSheet) {
+            const lastUsedStdCol = 8 + subjectCount;
+            if (stdSheet.getMaxColumns() > lastUsedStdCol) {
+                stdSheet.deleteColumns(lastUsedStdCol + 1, stdSheet.getMaxColumns() - lastUsedStdCol);
+            }
+        }
+
+        const summarySheet = valueOnlySs.getSheetById(Number(REPORT_SUMMARY_SHEET_ID)) || valueOnlySs.getSheetByName("Thống kê");
+        if (summarySheet) {
+            const lastUsedSumCol = 11 + (subjectCount - 1) * 3;
+            if (summarySheet.getMaxColumns() > lastUsedSumCol) {
+                summarySheet.deleteColumns(lastUsedSumCol + 1, summarySheet.getMaxColumns() - lastUsedSumCol);
+            }
+        }
+
+        const distSheet = valueOnlySs.getSheetById(Number(PD_GID)) || valueOnlySs.getSheetByName("Phổ điểm các môn");
+        if (distSheet) {
+            const lastUsedDistRow = (3 + 33 * (subjectCount - 1)) + 32;
+            if (distSheet.getMaxRows() > lastUsedDistRow) {
+                distSheet.deleteRows(lastUsedDistRow + 1, distSheet.getMaxRows() - lastUsedDistRow);
             }
         }
     }
 
-    // 2. Nhân bản file từ cột AO vào folder ID_FOLDER_REPORT_DOWNLOAD_MANAGER
-    const archiveFileId = archiveSs.getId();
-    const archiveFile = DriveApp.getFileById(archiveFileId);
-    const targetFolder = DriveApp.getFolderById(folderId);
+    SpreadsheetApp.flush();
 
-    // Đặt tên file tải về (bỏ chữ "(lưu trữ)" ở cuối nếu có)
-    const downloadFileName = archiveSs.getName().replace(/\s*\(lưu trữ\)\s*$/i, '').trim();
-    const copiedFile = archiveFile.makeCopy(downloadFileName, targetFolder);
-    copiedFile.moveTo(targetFolder);
-
-    try {
-        copiedFile.addEditor("zalo-bot@zalo-bot-504707.iam.gserviceaccount.com");
-    } catch (e) {}
-
-    // 3. Mở file bản sao và chuyển toàn bộ công thức trên tất cả các sheet thành Value (Ctrl + Shift + V)
-    const valueOnlySs = SpreadsheetApp.openById(copiedFile.getId());
-    const sheets = valueOnlySs.getSheets();
-
-    for (const sh of sheets) {
+    // Paste values toàn bộ các sheet
+    for (const sh of valueOnlySs.getSheets()) {
         const lastRow = sh.getLastRow();
         const lastCol = sh.getLastColumn();
         if (lastRow > 0 && lastCol > 0) {
             const fullRange = sh.getRange(1, 1, lastRow, lastCol);
-            // Tương đương Ctrl + Shift + V: giữ nguyên format/màu sắc/border, chỉ ghi đè công thức bằng giá trị
             fullRange.copyTo(fullRange, SpreadsheetApp.CopyPasteType.PASTE_VALUES, false);
         }
     }
 
-    // Xóa sheet "Bài thi Temp" nếu còn ít nhất 1 sheet dữ liệu khác
-    const tempSheet = valueOnlySs.getSheetByName("Bài thi Temp");
+    // Xóa sheet "Bài thi Temp" khỏi bản tải về (cột AP)
+    const tempSheet = valueOnlySs.getSheetById(Number(REPORT_TEMP_SHEET_ID)) || valueOnlySs.getSheetByName("Bài thi Temp");
     if (tempSheet && valueOnlySs.getSheets().length > 1) {
         valueOnlySs.deleteSheet(tempSheet);
     }
 
     SpreadsheetApp.flush();
 
-    // 4. Gán link file mới vào cột AP
     const newFileUrl = copiedFile.getUrl();
     colAPCell.setValue(newFileUrl);
     SpreadsheetApp.flush();
-
-    Logger.log(`✅ Đã xuất bản copy values "${downloadFileName}" vào folder tải về và gắn link cột AP.`);
     return newFileUrl;
+}
+
+/**
+ * Gọi API lấy dữ liệu báo cáo sử dụng của 1 môn:
+ * GET http://54.179.87.223/api/v2/bao-cao/<examId>/su-dung?schoolId=<schoolId>&testId=<testId>
+ */
+function getExamUsageReportData(examId, schoolId, testId) {
+    const baseUrl = (typeof WEBHOOK_GET_BAO_CAO_TRANG_THAI !== 'undefined' && WEBHOOK_GET_BAO_CAO_TRANG_THAI)
+        ? WEBHOOK_GET_BAO_CAO_TRANG_THAI.replace(/\/+$/, '')
+        : 'http://54.179.87.223/api/v2/bao-cao';
+    const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+
+    const url = `${baseUrl}/${encodeURIComponent(examId)}/su-dung?schoolId=${encodeURIComponent(schoolId)}&testId=${encodeURIComponent(testId)}`;
+    const response = UrlFetchApp.fetch(url, {
+        method: "get",
+        headers: {
+            "Accept": "*/*",
+            "X-Api-Token": apiToken
+        },
+        muteHttpExceptions: true
+    });
+
+    const code = response.getResponseCode();
+    const text = response.getContentText();
+
+    if (code < 200 || code >= 300) {
+        throw new Error(`API /su-dung trả lỗi (${code}): ${text}`);
+    }
+
+    const json = JSON.parse(text);
+    if (json.status !== undefined && Number(json.status) !== 200) {
+        throw new Error(`API /su-dung chưa sẵn sàng (status ${json.status}): ${json.message || text}`);
+    }
+
+    return json;
+}
+
+/**
+ * Tạo (nếu chưa có) hoặc mở lại file Báo cáo sử dụng (Cột AM = Url, Cột AN = ID)
+ * Copy từ TEMPLATE_FILE_DOWNLOAD_REPORT vào thư mục ID_FOLDER_REPORT_DOWNLOAD_MANAGER
+ */
+function getOrCreateUsageReportSpreadsheet(followSheet, rowIndex, rowValues) {
+    const colAMIdx = (typeof COL_FOLLOW_EXAMS.URL_FILE_BC_TAI_VE !== 'undefined') ? COL_FOLLOW_EXAMS.URL_FILE_BC_TAI_VE : 38;
+    const colANIdx = (typeof COL_FOLLOW_EXAMS.ID_FILE_BC_TAI_VE !== 'undefined') ? COL_FOLLOW_EXAMS.ID_FILE_BC_TAI_VE : 39;
+
+    const existingId = extractSpreadsheetId(rowValues[colANIdx]) || extractSpreadsheetId(rowValues[colAMIdx]);
+    if (existingId) {
+        return SpreadsheetApp.openById(existingId);
+    }
+
+    const templateId = String(TEMPLATE_FILE_DOWNLOAD_REPORT || '').trim();
+    const folderId = String(ID_FOLDER_REPORT_DOWNLOAD_MANAGER || '').trim();
+    if (!templateId || !folderId) {
+        throw new Error("Chưa cấu hình TEMPLATE_FILE_DOWNLOAD_REPORT hoặc ID_FOLDER_REPORT_DOWNLOAD_MANAGER trong env.gs.");
+    }
+
+    const rawSchool = String(rowValues[COL_FOLLOW_EXAMS.TEN_TRUONG] || '').trim() || "Trường";
+    const rawKhoi = String(rowValues[COL_FOLLOW_EXAMS.KHOI] || '').replace(/\D/g, '');
+    const fileName = rawKhoi ? `${rawSchool}_Khối ${rawKhoi}` : rawSchool;
+
+    const targetFolder = DriveApp.getFolderById(folderId);
+    const copiedFile = DriveApp.getFileById(templateId).makeCopy(fileName, targetFolder);
+    copiedFile.moveTo(targetFolder);
+    try { copiedFile.addEditor("zalo-bot@zalo-bot-504707.iam.gserviceaccount.com"); } catch (e) {}
+
+    const fileUrl = copiedFile.getUrl();
+    const fileId = copiedFile.getId();
+
+    followSheet.getRange(rowIndex, colAMIdx + 1).setValue(fileUrl);
+    followSheet.getRange(rowIndex, colANIdx + 1).setValue(fileId);
+    SpreadsheetApp.flush();
+
+    return SpreadsheetApp.openById(fileId);
+}
+
+/**
+ * Thêm/cập nhật sheet môn học vào file Báo cáo sử dụng (Cột AM/AN) từ response API /su-dung:
+ * - Nhân bản tab "Template", đặt tên "<subject_name>-<test_id>"
+ * - Cột A..L (12 cột): STT, Tài khoản, Họ tên, Trường, Lớp, Tổng câu, Đúng, Sai, Bỏ qua, Thời gian, Điểm, Link bài làm
+ * - Từ cột M (cột 13): mỗi câu chiếm đúng 2 cột liền nhau (HS chọn | Kết quả), không cách cột nào
+ * - Xóa sạch các cột thừa sau câu cuối cùng
+ */
+function buildUsageReportSubjectSheet(usageSs, usageData) {
+    const tests = Array.isArray(usageData.tests) ? usageData.tests : [];
+    if (tests.length === 0) return;
+
+    const testObj = tests[0];
+    const subjectName = String(testObj.subject_name || 'Môn thi').trim();
+    const testId = String(testObj.test_id || '').trim();
+    const targetSheetName = testId ? `${subjectName}-${testId}` : subjectName;
+
+    const templateSheet = usageSs.getSheetByName("Template") || usageSs.getSheets()[0];
+    if (!templateSheet) {
+        throw new Error('Không tìm thấy tab "Template" trong file TEMPLATE_FILE_DOWNLOAD_REPORT.');
+    }
+
+    const oldSheet = usageSs.getSheetByName(targetSheetName);
+    if (oldSheet) {
+        usageSs.deleteSheet(oldSheet);
+    }
+
+    const sheet = templateSheet.copyTo(usageSs);
+    sheet.setName(targetSheetName);
+    sheet.showSheet();
+    usageSs.setActiveSheet(sheet);
+    usageSs.moveActiveSheet(usageSs.getNumSheets());
+
+    // Điền thông tin đầu trang (A1:D1, A2:D2, A3:D3)
+    sheet.getRange("A1").setValue(testObj.title || `${subjectName} - ${testObj.grade_id || ''}`);
+    sheet.getRange("A2").setValue(`Thời gian: ${testObj.time_range || ''} (${testObj.duration_text || ''})`.trim());
+    sheet.getRange("A3").setValue(`${testObj.summary || ''} | Dữ liệu lúc: ${testObj.data_at || ''}`.replace(/^\s*\|\s*/, '').trim());
+
+    // Ghi tiêu đề 12 cột cố định A5:L5 (không còn cột trống M)
+    const fixedHeaders = ["STT", "Tài khoản", "Họ và tên", "Trường", "Lớp", "Tổng câu hỏi", "Đúng", "Sai", "Bỏ qua", "Thời gian làm bài", "Điểm", "Link bài làm"];
+    sheet.getRange(5, 1, 1, 12).setValues([fixedHeaders]);
+
+    const columnsMeta = Array.isArray(testObj.columns) ? testObj.columns : [];
+    const students = Array.isArray(testObj.students) ? testObj.students : [];
+    const numQuestions = columnsMeta.length;
+    const numStudents = students.length;
+
+    const startQCol = 13; // Bắt đầu ngay từ cột M (cột 13)
+    const totalUsedCols = 12 + numQuestions * 2;
+
+    if (numQuestions > 0) {
+        if (sheet.getMaxColumns() < totalUsedCols) {
+            sheet.insertColumnsAfter(sheet.getMaxColumns(), totalUsedCols - sheet.getMaxColumns());
+        }
+
+        // Gỡ gộp và xóa nội dung vùng câu hỏi cũ từ cột M đến hết bảng
+        sheet.getRange(5, startQCol, sheet.getMaxRows() - 4, sheet.getMaxColumns() - startQCol + 1)
+            .breakApart()
+            .clearContent()
+            .clearFormat();
+
+        const row5Vals = new Array(numQuestions * 2).fill("");
+        const row6Vals = new Array(numQuestions * 2).fill("");
+
+        for (let q = 0; q < numQuestions; q++) {
+            const colMeta = columnsMeta[q];
+            const label = String(colMeta.label || `Câu ${q + 1}`).trim();
+            const qId = colMeta.question_id ? String(colMeta.question_id).trim() : "";
+            const baseOffset = q * 2;
+
+            row5Vals[baseOffset] = qId ? `${label}\n${qId}` : label;
+            row6Vals[baseOffset] = "HS chọn";
+            row6Vals[baseOffset + 1] = "Kết quả";
+        }
+
+        sheet.getRange(5, startQCol, 1, row5Vals.length).setValues([row5Vals]);
+        sheet.getRange(6, startQCol, 1, row6Vals.length).setValues([row6Vals]);
+
+        for (let q = 0; q < numQuestions; q++) {
+            const colPos = startQCol + q * 2;
+            sheet.getRange(5, colPos, 1, 2).merge()
+                .setBackground("#D9D9D9")
+                .setFontWeight("bold")
+                .setHorizontalAlignment("center")
+                .setVerticalAlignment("middle")
+                .setBorder(true, true, true, true, true, true);
+
+            sheet.getRange(6, colPos, 1, 2)
+                .setBackground("#D9D9D9")
+                .setFontWeight("bold")
+                .setHorizontalAlignment("center")
+                .setVerticalAlignment("middle")
+                .setBorder(true, true, true, true, true, true);
+        }
+    }
+
+    // Xóa toàn bộ các cột thừa ở sau câu cuối cùng
+    const currentMaxCols = sheet.getMaxColumns();
+    if (currentMaxCols > totalUsedCols) {
+        sheet.deleteColumns(totalUsedCols + 1, currentMaxCols - totalUsedCols);
+    }
+
+    // Xóa khung viền trống có sẵn từ dòng 7 trở xuống của template trước khi đổ dữ liệu thật
+    if (sheet.getMaxRows() >= 7) {
+        sheet.getRange(7, 1, sheet.getMaxRows() - 6, totalUsedCols).clearContent().setBorder(false, false, false, false, false, false);
+    }
+
+    // Đổ dữ liệu học sinh từ dòng 7
+    if (numStudents > 0) {
+        const rowsData = [];
+        const linkFormulas = [];
+
+        for (let s = 0; s < numStudents; s++) {
+            const st = students[s];
+            const rowArr = new Array(totalUsedCols).fill("");
+
+            rowArr[0] = s + 1;
+            rowArr[1] = st.user_name || "";
+            rowArr[2] = st.display_name || "";
+            rowArr[3] = st.school_name || "";
+            rowArr[4] = st.class_name || "";
+            rowArr[5] = Number(st.question_count || 0);
+            rowArr[6] = Number(st.correct_count || 0);
+            rowArr[7] = Number(st.incorrect_count || 0);
+            rowArr[8] = Number(st.skip_count || 0);
+            rowArr[9] = formatDurationVietnamese(st.duration_seconds);
+            rowArr[10] = Number(st.score !== undefined ? st.score : 0);
+            rowArr[11] = st.review_url ? "Xem tại đây" : "";
+
+            linkFormulas.push([st.review_url ? `=HYPERLINK("${st.review_url}"; "Xem tại đây")` : ""]);
+
+            const ansArr = Array.isArray(st.answers) ? st.answers : [];
+            for (let q = 0; q < numQuestions; q++) {
+                const ansObj = ansArr[q] || {};
+                const baseIdx = 12 + q * 2; // Ghi ngay từ index 12 (cột M)
+                rowArr[baseIdx] = ansObj.student_answer !== undefined && ansObj.student_answer !== null ? String(ansObj.student_answer) : "";
+                rowArr[baseIdx + 1] = ansObj.result !== undefined && ansObj.result !== null ? String(ansObj.result) : "";
+            }
+
+            rowsData.push(rowArr);
+        }
+
+        sheet.getRange(7, 1, numStudents, totalUsedCols).setValues(rowsData).setVerticalAlignment("middle");
+        sheet.getRange(7, 12, numStudents, 1).setFormulas(linkFormulas);
+        sheet.getRange(7, 1, numStudents, 12).setBorder(true, true, true, true, true, true);
+        sheet.getRange(7, 1, numStudents, 1).setHorizontalAlignment("center");
+        sheet.getRange(7, 6, numStudents, 4).setHorizontalAlignment("center");
+        sheet.getRange(7, 11, numStudents, 1).setNumberFormat("0.##").setHorizontalAlignment("right");
+
+        if (numQuestions > 0) {
+            sheet.getRange(7, startQCol, numStudents, numQuestions * 2)
+                .setBorder(true, true, true, true, true, true)
+                .setHorizontalAlignment("center");
+        }
+    }
+
+    try { templateSheet.hideSheet(); } catch (e) {}
+    SpreadsheetApp.flush();
 }
 
 /**
@@ -1637,10 +2011,10 @@ function getExamListForSubjectReportUpdate() {
 
     const colBIdx = (typeof COL_FOLLOW_EXAMS.ID_KY_THI !== 'undefined') ? COL_FOLLOW_EXAMS.ID_KY_THI : 1;
     const colCIdx = (typeof COL_FOLLOW_EXAMS.ID_TRUONG !== 'undefined') ? COL_FOLLOW_EXAMS.ID_TRUONG : 2;
-    const colEIdx = (typeof COL_FOLLOW_EXAMS.KHOI !== 'undefined') ? COL_FOLLOW_EXAMS.KHOI : 4;
+    const colHIdx = (typeof COL_FOLLOW_EXAMS.KHOI !== 'undefined') ? COL_FOLLOW_EXAMS.KHOI : 7;
     const colGIdx = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6;
 
-    const maxCol = Math.max(colBIdx, colCIdx, colEIdx, colGIdx) + 1;
+    const maxCol = Math.max(colBIdx, colCIdx, colHIdx, colGIdx) + 1;
     const data = followSheet.getRange(3, 1, lastRow - 2, maxCol).getValues();
 
     const result = [];
@@ -1650,7 +2024,7 @@ function getExamListForSubjectReportUpdate() {
         if (!examIdColB) continue;
 
         const schoolId = String(row[colCIdx] || '').trim();
-        const khoi = String(row[colEIdx] || '').trim();
+        const khoi = String(row[colHIdx] || '').trim();
         const rawSubjects = String(row[colGIdx] || '').trim();
 
         const subjects = rawSubjects
@@ -1666,7 +2040,7 @@ function getExamListForSubjectReportUpdate() {
         });
     }
 
-    return result.reverse(); // Đưa các kỳ thi mới nhất ở dưới cùng lên đầu danh sách cho dễ chọn
+    return result.reverse();
 }
 
 /**
@@ -1687,13 +2061,13 @@ function resolveSubjectTestIdForRow(rowValues, targetSubjectCode, khoiHint) {
         }
     }
 
-    // Fallback: đọc dòng 2 từ file ID ở cột P
-    const colPLink = String(rowValues[COL_FOLLOW_EXAMS.LINK_ID_FILE] || '').trim();
-    const filePId = extractSpreadsheetId(colPLink);
-    if (filePId) {
-        const ssP = SpreadsheetApp.openById(filePId);
-        const sheetsP = getTargetSheetsByKhoi(ssP, khoiHint);
-        for (const sh of sheetsP) {
+    // Fallback: đọc dòng 2 từ file ID ở cột Q
+    const colQLink = String(rowValues[COL_FOLLOW_EXAMS.LINK_ID] || '').trim();
+    const fileQId = extractSpreadsheetId(colQLink);
+    if (fileQId) {
+        const ssQ = SpreadsheetApp.openById(fileQId);
+        const sheetsQ = getTargetSheetsByKhoi(ssQ, khoiHint);
+        for (const sh of sheetsQ) {
             const lastCol = sh.getLastColumn();
             if (lastCol < 2) continue;
             const row1 = sh.getRange(1, 1, 1, lastCol).getValues()[0];
@@ -1826,24 +2200,24 @@ function processUpdateReportBySubject(params) {
     const followLastCol = Math.max(followSheet.getLastColumn(), COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU + 1);
     const rowValues = followSheet.getRange(rowIndex, 1, 1, followLastCol).getValues()[0];
 
-    const colX1Based = (typeof COL_FOLLOW_EXAMS.TT_XUAT_BC !== 'undefined') ? COL_FOLLOW_EXAMS.TT_XUAT_BC + 1 : 24; // Cột X
-    const colAC1Based = (typeof COL_FOLLOW_EXAMS.TRANG_THAI_TONG !== 'undefined') ? COL_FOLLOW_EXAMS.TRANG_THAI_TONG + 1 : 29; // Cột AC
+    const colX1Based = (typeof COL_FOLLOW_EXAMS.TT_XUAT_BC !== 'undefined') ? COL_FOLLOW_EXAMS.TT_XUAT_BC + 1 : 24;
+    const colAC1Based = (typeof COL_FOLLOW_EXAMS.TRANG_THAI_TONG !== 'undefined') ? COL_FOLLOW_EXAMS.TRANG_THAI_TONG + 1 : 29;
     const colGIndex = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6;
     const colWIndex = (typeof COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO !== 'undefined') ? COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO : 22;
 
     const examIdColB = String(rowValues[COL_FOLLOW_EXAMS.ID_KY_THI] || '').trim();
-    const examIdConfigColO = String(rowValues[COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH] || '').trim();
-    const effectiveExamId = examIdConfigColO || examIdColB;
+    const examIdConfigColP = String(rowValues[COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH] || '').trim();
+    const effectiveExamId = examIdConfigColP || examIdColB;
     const schoolId = String(rowValues[COL_FOLLOW_EXAMS.ID_TRUONG] || '').trim();
     const khoi = String(rowValues[COL_FOLLOW_EXAMS.KHOI] || '').trim();
-    const colQLink = String(rowValues[COL_FOLLOW_EXAMS.LINK_CHECK_DE_THI] || '').trim();
+    const colQLink = String(rowValues[COL_FOLLOW_EXAMS.LINK_ID] || '').trim();
 
-    if (!effectiveExamId) throw new Error("Không tìm thấy ID kỳ thi (cột B / cột O).");
+    if (!effectiveExamId) throw new Error("Không tìm thấy ID kỳ thi (cột B / cột P).");
     if (!schoolId) throw new Error("Không tìm thấy ID trường (cột C).");
 
     const testId = resolveSubjectTestIdForRow(rowValues, subjectCode, khoi);
     if (!testId) {
-        throw new Error(`Không tìm thấy testId của môn "${subjectCode}" ở cột K hoặc file cột P.`);
+        throw new Error(`Không tìm thấy testId của môn "${subjectCode}" ở cột K hoặc file cột Q.`);
     }
 
     const postOrderUrl = typeof WEBHOOK_POST_THU_TU !== 'undefined' ? String(WEBHOOK_POST_THU_TU).trim() : '';
@@ -1857,24 +2231,28 @@ function processUpdateReportBySubject(params) {
     const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
 
     try {
-        // 1. Chuyển trạng thái cột X sang "Xuất update BC"
         followSheet.getRange(rowIndex, colX1Based).setValue("Xuất update BC");
         SpreadsheetApp.flush();
 
         // 2. Đọc danh sách câu hỏi từ dòng 6 của file cột Q
         const questionList = readQuestionOrderFromColQFile(colQLink, subjectCode, khoi);
+        const questionIds = questionList
+            .map(q => String(q.id_thuong || q.question_id || '').trim())
+            .filter(Boolean);
+
+        if (questionIds.length === 0) {
+            throw new Error(`Môn "${subjectCode}" trong file cột Q không có ID Thường hợp lệ từ dòng 6.`);
+        }
 
         // 3. Gửi danh sách lên API WEBHOOK_POST_THU_TU
         const orderPayload = {
-            exam_id: effectiveExamId,
             examId: effectiveExamId,
-            school_id: schoolId,
-            schoolId: schoolId,
-            test_id: testId,
-            testId: testId,
-            subject_code: normalizeSubjectCode(subjectCode),
-            subjectCode: normalizeSubjectCode(subjectCode),
-            questions: questionList
+            tests: [
+                {
+                    testId: testId,
+                    questionIds: questionIds
+                }
+            ]
         };
 
         const postOrderRes = UrlFetchApp.fetch(postOrderUrl, {
@@ -1925,7 +2303,16 @@ function processUpdateReportBySubject(params) {
         // 6. Mở file lưu trữ ở cột AO (hoặc tạo nếu chưa có) và ghi đè sheet của môn vừa cập nhật
         const latestRowValues = followSheet.getRange(rowIndex, 1, 1, followLastCol).getValues()[0];
         const reportSs = getOrCreateExamReportSpreadsheet(followSheet, rowIndex, latestRowValues, detailReportData.exam_date);
-        const completedSubjectCode = buildSubjectReportSheet(reportSs, detailReportData) || subjectCode;
+        const completedSubjectCode = buildSubjectReportSheet(reportSs, detailReportData, latestRowValues) || subjectCode;
+
+        // 6b. Cập nhật lại sheet môn tương ứng trong file Báo cáo sử dụng (cột AM / AN)
+        try {
+            const usageReportData = getExamUsageReportData(effectiveExamId, schoolId, testId);
+            const usageSs = getOrCreateUsageReportSpreadsheet(followSheet, rowIndex, latestRowValues);
+            buildUsageReportSubjectSheet(usageSs, usageReportData);
+        } catch (usageErr) {
+            Logger.log(`⚠️ Lỗi cập nhật báo cáo sử dụng (cột AM/AN) cho môn ${subjectCode}: ${usageErr.message}`);
+        }
 
         // 7. Đảm bảo mã môn có mặt trong cột W
         appendSubjectCodeToColW(followSheet, rowIndex, completedSubjectCode);
@@ -1949,7 +2336,7 @@ function processUpdateReportBySubject(params) {
 
         return {
             success: true,
-            message: `Đã gửi ${questionList.length} câu hỏi từ cột Q và cập nhật xong báo cáo môn ${completedSubjectCode} (Dòng ${rowIndex}).`
+            message: `Đã gửi ${questionIds.length} câu hỏi từ cột Q và cập nhật xong báo cáo môn ${completedSubjectCode} (Dòng ${rowIndex}).`
         };
 
     } catch (err) {
@@ -2012,10 +2399,10 @@ function executeScheduledExamReportTrigger(e) {
     const schoolId = String(rowValues[COL_FOLLOW_EXAMS.ID_TRUONG] || '').trim();
     const colKRaw = String(rowValues[COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI] || '').trim();
 
-    const colX1Based = (typeof COL_FOLLOW_EXAMS.TT_XUAT_BC !== 'undefined') ? COL_FOLLOW_EXAMS.TT_XUAT_BC + 1 : 24;   // Cột X
-    const colAC1Based = (typeof COL_FOLLOW_EXAMS.TRANG_THAI_TONG !== 'undefined') ? COL_FOLLOW_EXAMS.TRANG_THAI_TONG + 1 : 29; // Cột AC
-    const colGIndex = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6; // Cột G
-    const colWIndex = (typeof COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO !== 'undefined') ? COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO : 22; // Cột W
+    const colX1Based = (typeof COL_FOLLOW_EXAMS.TT_XUAT_BC !== 'undefined') ? COL_FOLLOW_EXAMS.TT_XUAT_BC + 1 : 24;
+    const colAC1Based = (typeof COL_FOLLOW_EXAMS.TRANG_THAI_TONG !== 'undefined') ? COL_FOLLOW_EXAMS.TRANG_THAI_TONG + 1 : 29;
+    const colGIndex = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6;
+    const colWIndex = (typeof COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO !== 'undefined') ? COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO : 22;
 
     let resolvedTestId = task.testId || '';
     if (colKRaw) {
@@ -2048,7 +2435,6 @@ function executeScheduledExamReportTrigger(e) {
 
     const apiStatus = Number(statusJson.status !== undefined ? statusJson.status : resCode);
 
-    // Xóa trigger hiện tại sau khi kiểm tra xong
     deleteScheduledReportTrigger(triggerUid);
 
     if (apiStatus === 400 || apiStatus === 401 || apiStatus === 404) {
@@ -2077,20 +2463,29 @@ function executeScheduledExamReportTrigger(e) {
         const latestRowValues = followSheet.getRange(task.followRowIndex, 1, 1, followLastCol).getValues()[0];
 
         const reportSs = getOrCreateExamReportSpreadsheet(followSheet, task.followRowIndex, latestRowValues, detailReportData.exam_date);
-        const completedSubjectCode = buildSubjectReportSheet(reportSs, detailReportData) || task.subjectCode;
+        const completedSubjectCode = buildSubjectReportSheet(reportSs, detailReportData, latestRowValues) || task.subjectCode;
 
-        // 3. Ghi nối tiếp subject_code vào cột W
+        // 3. Sau khi xong cột AO -> Call tiếp API /su-dung để tạo/cộng dồn sheet môn vào file cột AM (Url) và AN (ID)
+        try {
+            const usageReportData = getExamUsageReportData(currentExamId, schoolId, resolvedTestId);
+            const usageSs = getOrCreateUsageReportSpreadsheet(followSheet, task.followRowIndex, latestRowValues);
+            buildUsageReportSubjectSheet(usageSs, usageReportData);
+        } catch (usageErr) {
+            Logger.log(`⚠️ Lỗi tạo báo cáo sử dụng (cột AM/AN) cho môn ${task.subjectCode}: ${usageErr.message}`);
+        }
+
+        // 4. Ghi nối tiếp subject_code vào cột W
         appendSubjectCodeToColW(followSheet, task.followRowIndex, completedSubjectCode);
         SpreadsheetApp.flush();
 
-        // 4. Copy values (Ctrl+Shift+V) sang folder ID_FOLDER_REPORT_DOWNLOAD_MANAGER, xóa link cũ và cập nhật cột AP
+        // 5. Copy values (Ctrl+Shift+V) sang folder ID_FOLDER_REPORT_DOWNLOAD_MANAGER, xóa link cũ và cập nhật cột AP
         exportValueOnlyReportToDownloadFolder(followSheet, task.followRowIndex, reportSs);
 
-        // 5. Cập nhật trạng thái cột X thành "Đã xuất BC"
+        // 6. Cập nhật trạng thái cột X thành "Đã xuất BC"
         followSheet.getRange(task.followRowIndex, colX1Based).setValue("Đã xuất BC");
         SpreadsheetApp.flush();
 
-        // 6. Kiểm tra danh sách môn ở cột G và cột W: nếu đã đủ toàn bộ môn -> chuyển cột AC thành "Done"
+        // 7. Kiểm tra danh sách môn ở cột G và cột W: nếu đã đủ toàn bộ môn -> chuyển cột AC thành "Done"
         const updatedRowValues = followSheet.getRange(task.followRowIndex, 1, 1, followLastCol).getValues()[0];
         const subjectsInColG = String(updatedRowValues[colGIndex] || '').trim();
         const subjectsInColW = String(updatedRowValues[colWIndex] || '').trim();
@@ -2183,58 +2578,6 @@ function processFollowExamConfigRow(sheet, rowIndex) {
 }
 
 /**
- * HÀM TEST NHANH TOÀN BỘ LUỒNG (Chạy trực tiếp trên Apps Script Editor)
- * Thay TEST_ROW_INDEX bằng số dòng bạn nhập dữ liệu mẫu trên sheet "Theo dõi"
- */
-function testFullExamPipeline() {
-    const TEST_ROW_INDEX = 16; // <-- Sửa lại đúng số dòng test của bạn
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const followSheet = ss.getSheetByName(FOLLOW_EXAMS_SHEET_NAME);
-
-    Logger.log("=== BƯỚC 1: TEST GỬI CẤU HÌNH, GHI CỘT K & TẠO TRIGGER ===");
-    const step1Ok = processFollowExamConfigRow(followSheet, TEST_ROW_INDEX);
-    if (!step1Ok) {
-        Logger.log("❌ Bước 1 thất bại, kiểm tra lại Nhật ký thực thi.");
-        return;
-    }
-
-    // Kiểm tra xem có trigger báo cáo nào vừa được tạo cho dòng này không
-    const props = PropertiesService.getScriptProperties().getProperties();
-    const reportTriggerKeys = Object.keys(props).filter(k => k.startsWith(EXAM_REPORT_PROP_PREFIX));
-
-    if (reportTriggerKeys.length === 0) {
-        Logger.log("⚠️ Không có trigger báo cáo nào được tạo (có thể giờ kết thúc thi đã qua hơn 1 tiếng). Đang chạy giả lập trực tiếp cho môn đầu tiên ở cột K...");
-        
-        // Giả lập gọi trực tiếp luồng xuất báo cáo nếu endTime đã ở quá khứ
-        const colKVal = String(followSheet.getRange(TEST_ROW_INDEX, COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI + 1).getValue() || '').trim();
-        const firstLine = colKVal.split('\n')[0];
-        if (firstLine) {
-            const [subjectCode, , testId] = firstLine.split(',').map(s => s.trim());
-            const fakeTrigId = "TEST_MANUAL_" + Date.now();
-            PropertiesService.getScriptProperties().setProperty(
-                EXAM_REPORT_PROP_PREFIX + fakeTrigId,
-                JSON.stringify({
-                    followSheetName: followSheet.getName(),
-                    followRowIndex: TEST_ROW_INDEX,
-                    examId: String(followSheet.getRange(TEST_ROW_INDEX, COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH + 1).getValue()).trim(),
-                    subjectCode: subjectCode,
-                    testId: testId
-                })
-            );
-            Logger.log(`=== BƯỚC 2: GIẢ LẬP CHẠY TRIGGER BÁO CÁO CHO MÔN ${subjectCode} ===`);
-            executeScheduledExamReportTrigger({ triggerUid: fakeTrigId });
-        }
-        return;
-    }
-
-    // Nếu đã tạo trigger thật -> Lấy triggerUid của môn đầu tiên và kích hoạt chạy ngay lập tức
-    const firstPropKey = reportTriggerKeys[0];
-    const triggerUid = firstPropKey.slice(EXAM_REPORT_PROP_PREFIX.length);
-    Logger.log(`=== BƯỚC 2: KÍCH HOẠT NGAY TRIGGER BÁO CÁO (${triggerUid}) ===`);
-    executeScheduledExamReportTrigger({ triggerUid: triggerUid });
-}
-
-/**
  * Test độc lập Bước 2: Kiểm tra is_ready -> Clone file BC -> Xuất sheet môn -> Ghi cột W
  */
 /**
@@ -2242,7 +2585,7 @@ function testFullExamPipeline() {
  * Kiểm tra is_ready -> Clone/Mở file BC chung -> Xuất từng sheet môn -> Ghi nối tiếp cột W
  */
 function testReportGenerationOnly() {
-    const TEST_ROW_INDEX = 16;
+    const TEST_ROW_INDEX = 20;
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const followSheet = ss.getSheetByName(FOLLOW_EXAMS_SHEET_NAME);
 

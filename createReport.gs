@@ -10,25 +10,25 @@ function createReport() {
   const lastRow = sourceSheet.getLastRow();
   if (lastRow < 2) return;
 
-  // Lấy dữ liệu (40 cột: từ A đến AN - index 39)
-  const data = sourceSheet.getRange(2, 1, lastRow - 1, 40).getValues()
+  // Lấy dữ liệu (42 cột: từ A đến AP - index 41)
+  const data = sourceSheet.getRange(2, 1, lastRow - 1, 42).getValues()
     .map((row, i) => ({
       originalRow: i + 2,
       values: row
     }));
 
-  const queue = data.filter(item => item.values[27] === 'Đã tải BC' || item.values[27] === 'Đang xử lý'); // cột AB (27): Báo cáo
+  const queue = data.filter(item => item.values[28] === 'Đã tải BC' || item.values[28] === 'Đang xử lý'); // cột AC (28): Báo cáo
 
   queue.forEach(item => {
     const row = item.values;
     const rowNum = item.originalRow;
 
     const examType = row[5];              // cột F (5): Loại kỳ thi
-    const hasOptional = row[20] || '';    // cột U (20): Tự chọn
-    const templateFileId = row[31];       // cột AF (31): ID file template BC
-    const accFileId      = row[34];       // cột AI (34): ID file TK
-    const sourceReportIdsStr = row[38];   // cột AM (38): ID file BC tải về
-    const reportCreated = String(row[39] || '').split(',').map(report => report.trim()).filter(report => report); // cột AN (39): File báo cáo thi
+    const hasOptional = row[21] || '';    // cột V (21): Tự chọn
+    const templateFileId = row[32];       // cột AG (32): ID file template BC
+    const accFileId      = row[35];       // cột AJ (35): ID file TK
+    const sourceReportIdsStr = row[39];   // cột AN (39): ID file BC tải về
+    const reportCreated = String(row[41] || '').split(',').map(report => report.trim()).filter(report => report); // cột AP (41): File báo cáo thi
     const reportCreatedNum = reportCreated.length;
     const examDate = String(row[9] || '').split(',')[0].trim(); // cột J (9): Ngày - giờ thi
 
@@ -39,7 +39,7 @@ function createReport() {
       return;
     }
 
-    sourceSheet.getRange(rowNum, 28).setValue('Đang xử lý'); // cột AB (28): Báo cáo
+    sourceSheet.getRange(rowNum, 29).setValue('Đang xử lý'); // cột AC (29): Báo cáo
 
     const idsArray = sourceReportIdsStr.split(',').map(id => id.trim()).filter(id => id);
 
@@ -114,7 +114,7 @@ function createReport() {
 
         reports.push(newReportFile.getUrl());
 
-        sourceSheet.getRange(rowNum, 40, 1, 1).setValue(reports.join(',')); // cột AN (40): File báo cáo thi
+        sourceSheet.getRange(rowNum, 42, 1, 1).setValue(reports.join(',')); // cột AP (42): File báo cáo thi
 
         SpreadsheetApp.flush();
       } catch (err) {
@@ -122,8 +122,8 @@ function createReport() {
       }
     });
 
-    sourceSheet.getRange(rowNum, 40, 1, 1).setValue(reports.join(',')); // cột AN (40): File báo cáo thi
-    sourceSheet.getRange(rowNum, 28, 1, 1).setValue('Done');             // cột AB (28): Báo cáo
+    sourceSheet.getRange(rowNum, 42, 1, 1).setValue(reports.join(',')); // cột AP (42): File báo cáo thi
+    sourceSheet.getRange(rowNum, 29, 1, 1).setValue('Done');             // cột AC (29): Báo cáo
     SpreadsheetApp.flush();
     Logger.log(`Đã tạo xong báo cáo thi cho dòng ${rowNum}`);
   });

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      padding: 16px 20px;
+      color: #202124;
+      background-color: #ffffff;
+      margin: 0;
+    }
+    .form-group {
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 6px;
+      font-size: 13px;
+      color: #3c4043;
+    }
+    select {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid #dadce0;
+      border-radius: 6px;
+      font-size: 13.5px;
+      background-color: #fff;
+      box-sizing: border-box;
+      outline: none;
+    }
+    select:focus {
+      border-color: #1a73e8;
+      box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.15);
+    }
+    .meta-info {
+      font-size: 12px;
+      color: #5f6368;
+      margin-top: 5px;
+      line-height: 1.4;
+    }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 22px;
+    }
+    button {
+      padding: 9px 18px;
+      border-radius: 6px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+    }
+    #btnCancel {
+      background-color: #f1f3f4;
+      color: #3c4043;
+    }
+    #btnCancel:hover {
+      background-color: #e8eaed;
+    }
+    #btnSubmit {
+      background-color: #1a73e8;
+      color: #ffffff;
+    }
+    #btnSubmit:hover:not(:disabled) {
+      background-color: #1557b0;
+    }
+    #btnSubmit:disabled {
+      background-color: #a8c7fa;
+      cursor: not-allowed;
+    }
+    .status-box {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      display: none;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .status-loading {
+      background-color: #e8f0fe;
+      color: #1967d2;
+      display: block;
+    }
+    .status-success {
+      background-color: #e6f4ea;
+      color: #137333;
+      display: block;
+    }
+    .status-error {
+      background-color: #fce8e6;
+      color: #c5221f;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="form-group">
+    <label for="examSelect">ID kỳ thi (Cột B)</label>
+    <select id="examSelect" disabled>
+      <option value="">Đang tải danh sách kỳ thi...</option>
+    </select>
+    <div id="examMeta" class="meta-info"></div>
+  </div>
+
+  <div class="form-group">
+    <label for="subjectSelect">Môn thi (Cột G)</label>
+    <select id="subjectSelect" disabled>
+      <option value="">-- Vui lòng chọn ID kỳ thi trước --</option>
+    </select>
+  </div>
+
+  <div id="statusBox" class="status-box"></div>
+
+  <div class="actions">
+    <button type="button" id="btnCancel" onclick="google.script.host.close()">Đóng</button>
+    <button type="button" id="btnSubmit" disabled onclick="handleSubmit()">Cập nhật BC</button>
+  </div>
+
+  <script>
+    let examRows = [];
+
+    window.onload = function () {
+      google.script.run
+        .withSuccessHandler(function (data) {
+          examRows = Array.isArray(data) ? data : [];
+          const examSelect = document.getElementById('examSelect');
+          examSelect.innerHTML = '';
+
+          if (examRows.length === 0) {
+            examSelect.innerHTML = '<option value="">Không tìm thấy kỳ thi nào trên sheet Theo dõi</option>';
+            return;
+          }
+
+          const defaultOpt = document.createElement('option');
+          defaultOpt.value = '';
+          defaultOpt.textContent = '-- Chọn ID kỳ thi --';
+          examSelect.appendChild(defaultOpt);
+
+          examRows.forEach(function (item, idx) {
+            const opt = document.createElement('option');
+            opt.value = String(idx);
+            const labelExtra = [item.schoolId ? ('Trường ' + item.schoolId) : '', item.khoi ? ('Khối ' + item.khoi) : '']
+              .filter(Boolean)
+              .join(' - ');
+            opt.textContent = labelExtra
+              ? `${item.examIdColB} (Dòng ${item.rowIndex} | ${labelExtra})`
+              : `${item.examIdColB} (Dòng ${item.rowIndex})`;
+            examSelect.appendChild(opt);
+          });
+
+          examSelect.disabled = false;
+        })
+        .withFailureHandler(function (err) {
+          showStatus('error', '❌ Lỗi tải dữ liệu: ' + (err.message || err));
+        })
+        .getExamListForSubjectReportUpdate();
+    };
+
+    document.getElementById('examSelect').addEventListener('change', function () {
+      const idxStr = this.value;
+      const subjectSelect = document.getElementById('subjectSelect');
+      const examMeta = document.getElementById('examMeta');
+      const btnSubmit = document.getElementById('btnSubmit');
+
+      subjectSelect.innerHTML = '';
+      examMeta.textContent = '';
+      btnSubmit.disabled = true;
+      hideStatus();
+
+      if (idxStr === '') {
+        subjectSelect.innerHTML = '<option value="">-- Vui lòng chọn ID kỳ thi trước --</option>';
+        subjectSelect.disabled = true;
+        return;
+      }
+
+      const item = examRows[Number(idxStr)];
+      examMeta.textContent = `Dòng ${item.rowIndex} • Mã trường: ${item.schoolId || 'N/A'} • Khối: ${item.khoi || 'N/A'}`;
+
+      if (!item.subjects || item.subjects.length === 0) {
+        subjectSelect.innerHTML = '<option value="">(Dòng này chưa có môn thi ở cột G)</option>';
+        subjectSelect.disabled = true;
+        return;
+      }
+
+      const defaultSub = document.createElement('option');
+      defaultSub.value = '';
+      defaultSub.textContent = '-- Chọn môn thi cần cập nhật --';
+      subjectSelect.appendChild(defaultSub);
+
+      item.subjects.forEach(function (sub) {
+        const opt = document.createElement('option');
+        opt.value = sub;
+        opt.textContent = sub;
+        subjectSelect.appendChild(opt);
+      });
+
+      subjectSelect.disabled = false;
+    });
+
+    document.getElementById('subjectSelect').addEventListener('change', function () {
+      document.getElementById('btnSubmit').disabled = (this.value === '');
+      hideStatus();
+    });
+
+    function handleSubmit() {
+      const idxStr = document.getElementById('examSelect').value;
+      const subjectCode = document.getElementById('subjectSelect').value;
+      if (idxStr === '' || !subjectCode) return;
+
+      const item = examRows[Number(idxStr)];
+      const btnSubmit = document.getElementById('btnSubmit');
+      const examSelect = document.getElementById('examSelect');
+      const subjectSelect = document.getElementById('subjectSelect');
+
+      btnSubmit.disabled = true;
+      examSelect.disabled = true;
+      subjectSelect.disabled = true;
+      showStatus('loading', `⏳ Đang đọc thứ tự câu hỏi môn ${subjectCode} từ file cột Q, gửi API thứ tự và xuất lại báo cáo...`);
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          btnSubmit.disabled = false;
+          examSelect.disabled = false;
+          subjectSelect.disabled = false;
+          showStatus('success', '✅ ' + res.message);
+        })
+        .withFailureHandler(function (err) {
+          btnSubmit.disabled = false;
+          examSelect.disabled = false;
+          subjectSelect.disabled = false;
+          showStatus('error', '❌ ' + (err.message || err));
+        })
+        .processUpdateReportBySubject({
+          rowIndex: item.rowIndex,
+          examIdColB: item.examIdColB,
+          subjectCode: subjectCode
+        });
+    }
+
+    function showStatus(type, text) {
+      const box = document.getElementById('statusBox');
+      box.className = 'status-box status-' + type;
+      box.textContent = text;
+    }
+
+    function hideStatus() {
+      const box = document.getElementById('statusBox');
+      box.className = 'status-box';
+      box.textContent = '';
+    }
+  </script>
+</body>
+</html>
