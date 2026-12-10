@@ -6,6 +6,9 @@
 const EXAM_ORDER_TRIGGER_HANDLER = 'executeScheduledExamOrderTrigger';
 const EXAM_ORDER_PROP_PREFIX = 'EXAM_ORDER_TASK_';
 
+const EXAM_REPORT_TRIGGER_HANDLER = 'executeScheduledExamReportTrigger';
+const EXAM_REPORT_PROP_PREFIX = 'EXAM_REPORT_TASK_';
+
 /**
  * Gọi webhook lấy cấu hình kỳ thi theo examId (call api lấy data)
  */
@@ -151,6 +154,7 @@ function parseStartTimeFromCellRange(timeRangeText) {
 }
 
 /**
+ * 1
  * Ghi thời gian thi vào cột thứ 3 của khối (C1, G1, K1, AI1, AM1...) ở dòng 1
  * và ID bài thi vào ô gộp (B2:C2, F2:G2, AH2:AI2, AL2:AM2...) ở dòng 2.
  */
@@ -200,6 +204,20 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
 
         const row1Values = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
+        // Bước làm sạch: Xóa khung giờ cũ (dòng 1) & testId cũ (dòng 2) của các môn trên sheet này
+        // để tránh sót trigger của môn đã bị gỡ khỏi kỳ thi
+        for (let colIdx = 0; colIdx < row1Values.length; colIdx++) {
+            const cellVal = String(row1Values[colIdx] || '').trim();
+            if (!cellVal) continue;
+            const idCol = colIdx + 2;
+            const timeCol = colIdx + 3;
+            if (timeCol <= lastCol) {
+                sheet.getRange(1, timeCol).clearContent();
+                sheet.getRange(2, idCol).clearContent();
+            }
+        }
+
+        // Ghi lại dữ liệu thời gian & testId mới nhất từ API
         for (let colIdx = 0; colIdx < row1Values.length; colIdx++) {
             const cellVal = String(row1Values[colIdx] || '').trim();
             if (!cellVal) continue;
@@ -207,8 +225,8 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
             const normCellSub = normalizeSubjectCode(cellVal);
             if (subjectMap[normCellSub]) {
                 const info = subjectMap[normCellSub];
-                const idCol = colIdx + 2;   // Cột thứ 2 của khối (1-based) - ô đầu vùng gộp ID bài thi ở dòng 2
-                const timeCol = colIdx + 3; // Cột thứ 3 của khối (1-based) - ô ngày giờ ở dòng 1
+                const idCol = colIdx + 2;
+                const timeCol = colIdx + 3;
 
                 if (timeCol <= lastCol) {
                     sheet.getRange(1, timeCol).setValue(info.timeRange);
@@ -232,12 +250,13 @@ function writeExamConfigToTargetFile(fileLinkOrId, examData, khoiHint = "") {
  * Xóa các trigger cũ của cùng examId (tránh trùng lặp khi người dùng sửa giờ và gửi lại)
  * đồng thời dọn dẹp các property mồ côi.
  */
-function cleanupExistingOrderTriggersForExam(examId) {
+function cleanupExistingOrderTriggersForExam(examId, followRowIndex = null, fileId = "") {
     const props = PropertiesService.getScriptProperties();
     const allProps = props.getProperties();
     const triggers = ScriptApp.getProjectTriggers();
     const activeTriggerIds = new Set(triggers.map(t => t.getUniqueId()));
 
+    // 1. Dọn các property mồ côi không còn trigger tương ứng
     for (const key of Object.keys(allProps)) {
         if (key.startsWith(EXAM_ORDER_PROP_PREFIX)) {
             const trigId = key.slice(EXAM_ORDER_PROP_PREFIX.length);
@@ -247,6 +266,7 @@ function cleanupExistingOrderTriggersForExam(examId) {
         }
     }
 
+    // 2. Xóa toàn bộ trigger cũ của kỳ thi / dòng / file ID này
     for (const trigger of triggers) {
         if (trigger.getHandlerFunction() !== EXAM_ORDER_TRIGGER_HANDLER) continue;
 
@@ -254,17 +274,26 @@ function cleanupExistingOrderTriggersForExam(examId) {
         const propKey = EXAM_ORDER_PROP_PREFIX + trigId;
         const rawData = allProps[propKey];
 
-        if (rawData) {
-            try {
-                const parsed = JSON.parse(rawData);
-                if (String(parsed.examId) === String(examId)) {
-                    ScriptApp.deleteTrigger(trigger);
-                    props.deleteProperty(propKey);
-                    Logger.log(`Đã xóa trigger cũ (${trigId}) của kỳ thi ${examId} - môn ${parsed.subjectCode}`);
-                }
-            } catch (e) {
-                // Bỏ qua nếu lỗi parse JSON
+        if (!rawData) {
+            // Trigger mất metadata -> xóa luôn để tránh chạy rác
+            ScriptApp.deleteTrigger(trigger);
+            continue;
+        }
+
+        try {
+            const parsed = JSON.parse(rawData);
+            const matchExam = examId && String(parsed.examId) === String(examId);
+            const matchRow = followRowIndex !== null && Number(parsed.followRowIndex) === Number(followRowIndex);
+            const matchFile = fileId && String(parsed.fileId) === String(fileId);
+
+            if (matchExam || matchRow || matchFile) {
+                ScriptApp.deleteTrigger(trigger);
+                props.deleteProperty(propKey);
+                Logger.log(`🗑️ Đã xóa trigger cũ (${trigId}) - môn ${parsed.subjectCode} (lịch cũ: ${parsed.scheduledAt})`);
             }
+        } catch (e) {
+            ScriptApp.deleteTrigger(trigger);
+            props.deleteProperty(propKey);
         }
     }
 }
@@ -288,6 +317,7 @@ function deleteScheduledOrderTrigger(triggerUid) {
 }
 
 /**
+ * 2
  * Đọc ngày giờ thi của từng môn trong file ID (cột P),
  * tạo trigger chạy trước giờ bắt đầu thi 5 phút để gọi API /api/v2/thu-tu.
  */
@@ -793,7 +823,7 @@ function diffWordsInline(oldText, newText, redColor, greenColor) {
             }
 
             if (removed.length > 0) {
-                resultParts.push(`<del>${removed.join(' ')}</del>`);
+                resultParts.push(`<s>${removed.join(' ')}</s>`);
             }
             if (added.length > 0) {
                 resultParts.push(`<span style="color:${redColor};">${added.join(' ')}</span>`);
@@ -924,7 +954,7 @@ function sendTeamMessage(message, email = "", groupName = "", mention = [], maxR
                 "title": "webhook send",
                 "type": "mrkdwn",
                 "toEmail": email || "hatv@edmicro.vn",
-                "toGroupChat": groupName || TEAMS_TARGET_GROUP_NAME,
+                "toGroupChat": groupName,
                 "atMention": mention
             };
             const options = {
@@ -969,6 +999,1116 @@ function sendTeamMessage(message, email = "", groupName = "", mention = [], maxR
 }
 
 /**
+ * 3. Trích xuất và định dạng danh sách thời gian kết thúc bài thi cho cột K:
+ * - Format mỗi dòng: MON, dd/MM/yyyy HH:mm:ss, testId
+ * - Sắp xếp tăng dần theo thời gian kết thúc (endTime)
+ */
+function formatExamEndTimesForColK(examData) {
+    if (!examData || !Array.isArray(examData.examDates)) {
+        return "";
+    }
+
+    const tz = "GMT+7";
+    const items = [];
+
+    for (const dateItem of examData.examDates) {
+        const tests = Array.isArray(dateItem.tests) ? dateItem.tests : [];
+        for (const test of tests) {
+            const subjectCode = resolveTargetSubjectCode(test);
+            const testId = String(test.testId || '').trim();
+            if (!subjectCode || !test.endTime) continue;
+
+            const endDate = new Date(test.endTime);
+            if (isNaN(endDate.getTime())) continue;
+
+            items.push({
+                subjectCode: subjectCode,
+                endTimestamp: endDate.getTime(),
+                endTimeStr: Utilities.formatDate(endDate, tz, "dd/MM/yyyy HH:mm:ss"),
+                testId: testId
+            });
+        }
+    }
+
+    // Sắp xếp tăng dần theo giờ kết thúc
+    items.sort((a, b) => a.endTimestamp - b.endTimestamp);
+
+    return items
+        .map(item => `${item.subjectCode}, ${item.endTimeStr}, ${item.testId}`)
+        .join('\n');
+}
+
+/**
+ * Hẹn lịch gọi lại trigger kiểm tra trạng thái báo cáo sau 15 phút (khi status = 409)
+ */
+function rescheduleExamReportTriggerAfter15Mins(task) {
+    const props = PropertiesService.getScriptProperties();
+    const tz = "GMT+7";
+    const nextRunTime = new Date(Date.now() + 15 * 60 * 1000);
+
+    const newTrigger = ScriptApp.newTrigger(EXAM_REPORT_TRIGGER_HANDLER)
+        .timeBased()
+        .at(nextRunTime)
+        .create();
+
+    const nextPayload = {
+        ...task,
+        scheduledAt: Utilities.formatDate(nextRunTime, tz, "dd/MM/yyyy HH:mm:ss")
+    };
+
+    props.setProperty(
+        EXAM_REPORT_PROP_PREFIX + newTrigger.getUniqueId(),
+        JSON.stringify(nextPayload)
+    );
+
+    Logger.log(`⏳ Môn ${task.subjectCode} chưa sẵn sàng (is_ready: false). Đã hẹn check lại sau 15 phút lúc ${nextPayload.scheduledAt}`);
+}
+
+/**
+ * Gọi API lấy dữ liệu chi tiết báo cáo của 1 môn:
+ * GET http://54.179.87.223/api/v2/bao-cao/<examId>?schoolId=<schoolId>&testId=<testId>
+ */
+function getExamDetailedReportData(examId, schoolId, testId) {
+    const baseUrl = (typeof WEBHOOK_GET_BAO_CAO_TRANG_THAI !== 'undefined' && WEBHOOK_GET_BAO_CAO_TRANG_THAI)
+        ? WEBHOOK_GET_BAO_CAO_TRANG_THAI.replace(/\/+$/, '')
+        : 'http://54.179.87.223/api/v2/bao-cao';
+    const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+
+    const url = `${baseUrl}/${encodeURIComponent(examId)}?schoolId=${encodeURIComponent(schoolId)}&testId=${encodeURIComponent(testId)}`;
+    const options = {
+        method: "get",
+        headers: {
+            "Accept": "*/*",
+            "X-Api-Token": apiToken
+        },
+        muteHttpExceptions: true
+    };
+
+    const response = UrlFetchApp.fetch(url, options);
+    const code = response.getResponseCode();
+    const text = response.getContentText();
+
+    if (code < 200 || code >= 300) {
+        throw new Error(`Không thể lấy chi tiết báo cáo (${code}): ${text}`);
+    }
+
+    return JSON.parse(text);
+}
+
+/**
+ * Định dạng thời gian làm bài từ số giây sang "X giờ Y phút Z giây" hoặc "Y phút Z giây"
+ */
+function formatDurationVietnamese(totalSeconds) {
+    const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const hours = Math.floor(sec / 3600);
+    const minutes = Math.floor((sec % 3600) / 60);
+    const seconds = sec % 60;
+
+    if (hours > 0) {
+        return `${hours} giờ ${minutes} phút ${seconds} giây`;
+    }
+    return `${minutes} phút ${seconds} giây`;
+}
+
+/**
+ * Lấy ngày thi định dạng dd/MM/yyyy từ ô ngày thi trên sheet "Theo dõi" hoặc từ exam_date của API
+ */
+function resolveReportFileDateStr(rawCellDate, apiExamDate) {
+    const tz = "GMT+7";
+    if (rawCellDate instanceof Date && !isNaN(rawCellDate.getTime())) {
+        return Utilities.formatDate(rawCellDate, tz, "dd/MM/yyyy");
+    }
+
+    const str = String(rawCellDate || '').trim();
+    if (str) {
+        const dmyMatch = str.match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+        if (dmyMatch) {
+            const parts = dmyMatch[1].split('/');
+            return `${parts[0].padStart(2, '0')}/${parts[1].padStart(2, '0')}/${parts[2]}`;
+        }
+    }
+
+    if (apiExamDate) {
+        const ymdMatch = String(apiExamDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (ymdMatch) {
+            return `${ymdMatch[3]}/${ymdMatch[2]}/${ymdMatch[1]}`;
+        }
+    }
+
+    return Utilities.formatDate(new Date(), tz, "dd/MM/yyyy");
+}
+
+/**
+ * Tạo (nếu chưa có) hoặc mở lại file báo cáo lưu trữ dùng chung cho tất cả các môn của dòng trên sheet "Theo dõi"
+ * Tên file: Onluyen-BC Thi_<Tên trường>_Khối <XX>_<dd/MM/yyyy> (lưu trữ)
+ */
+function getOrCreateExamReportSpreadsheet(followSheet, rowIndex, rowValues, apiExamDate) {
+    const existingLink = String(rowValues[COL_FOLLOW_EXAMS.FILE_BAO_CAO_LUU_TRU] || '').trim();
+    const existingId = extractSpreadsheetId(existingLink);
+
+    if (existingId) {
+        return SpreadsheetApp.openById(existingId);
+    }
+
+    const templateId = extractSpreadsheetId(rowValues[COL_FOLLOW_EXAMS.ID_FILE_TEMPLATE_BC]);
+    if (!templateId) {
+        throw new Error(`Dòng ${rowIndex}: Cột AG (ID file template BC) đang trống hoặc không hợp lệ.`);
+    }
+
+    const rawSchool = String(rowValues[COL_FOLLOW_EXAMS.TEN_TRUONG] || '').trim();
+    const cleanSchool = rawSchool.replace(/\s*\(\d+\)\s*$/, '').trim() || "Trường";
+
+    const rawKhoi = String(rowValues[COL_FOLLOW_EXAMS.KHOI] || '').replace(/\D/g, '');
+    const khoiFormatted = rawKhoi ? rawKhoi.padStart(2, '0') : "00";
+
+    const dateFormatted = resolveReportFileDateStr(rowValues[COL_FOLLOW_EXAMS.NGAY_THI], apiExamDate);
+    const newFileName = `Onluyen-BC Thi_${cleanSchool}_Khối ${khoiFormatted}_${dateFormatted} (lưu trữ)`;
+
+    const folderId = typeof ID_FOLDER_BAO_CAO_LUU_TRU !== 'undefined'
+        ? ID_FOLDER_BAO_CAO_LUU_TRU
+        : '13DIFHPb129X8lvmQXFEo7Ndidx5JfgPM';
+
+    const targetFolder = DriveApp.getFolderById(folderId);
+    const templateFile = DriveApp.getFileById(templateId);
+
+    const copiedFile = templateFile.makeCopy(newFileName, targetFolder);
+    copiedFile.moveTo(targetFolder);
+
+    // Cấp quyền Editor cho Service Account nếu cần đồng bộ
+    try {
+        copiedFile.addEditor("zalo-bot@zalo-bot-504707.iam.gserviceaccount.com");
+    } catch (e) {}
+
+    const fileUrl = copiedFile.getUrl();
+    followSheet.getRange(rowIndex, COL_FOLLOW_EXAMS.FILE_BAO_CAO_LUU_TRU + 1).setValue(fileUrl);
+    SpreadsheetApp.flush();
+
+    return SpreadsheetApp.openById(copiedFile.getId());
+}
+
+/**
+ * Tạo hoặc cập nhật sheet "Bài thi <Tên môn>" trong file báo cáo lưu trữ:
+ * - Nhân bản từ sheet "Bài thi Temp"
+ * - Gộp các câu con có cùng question_id (VD: Câu 13a, 13b, 13c, 13d -> gộp thành "Câu 13" ở dòng 5)
+ * - Tính tỷ lệ % đúng từng câu ở dòng 4 (ô L4 trở đi)
+ * - Đổ danh sách học sinh & tô màu đáp án Đ (xanh), S (đỏ), B (vàng) từ dòng 6
+ */
+function buildSubjectReportSheet(reportSs, reportData) {
+    const tests = Array.isArray(reportData.tests) ? reportData.tests : [];
+    if (tests.length === 0) {
+        throw new Error("Response chi tiết báo cáo không có dữ liệu mảng tests.");
+    }
+
+    const testObj = tests[0];
+    const subjectName = String(testObj.subject_name || testObj.subject_code || 'Môn thi').trim();
+    const targetSheetName = `Bài thi ${subjectName}`;
+
+    const tempSheet = reportSs.getSheetByName("Bài thi Temp");
+    if (!tempSheet) {
+        throw new Error('Không tìm thấy sheet mẫu "Bài thi Temp" trong file template BC.');
+    }
+
+    // Nếu sheet môn đã tồn tại (trường hợp chạy lại) thì xóa để tạo mới sạch sẽ
+    const existingSubjectSheet = reportSs.getSheetByName(targetSheetName);
+    if (existingSubjectSheet) {
+        reportSs.deleteSheet(existingSubjectSheet);
+    }
+
+    const sheet = tempSheet.copyTo(reportSs);
+    sheet.setName(targetSheetName);
+    // Đưa sheet mới về cuối danh sách sheet
+    reportSs.setActiveSheet(sheet);
+    reportSs.moveActiveSheet(reportSs.getNumSheets());
+
+    const columnsMeta = Array.isArray(testObj.columns) ? testObj.columns : [];
+    const students = Array.isArray(testObj.students) ? testObj.students : [];
+    const numQuestions = columnsMeta.length;
+    const numStudents = students.length;
+
+    // 1. Ghi thông tin tổng quan phía trên
+    sheet.getRange("B2").setValue(targetSheetName);
+    sheet.getRange("I2").setValue(numStudents);
+
+    if (numStudents > 0) {
+        sheet.getRange("I3").setFormula(`=AVERAGE(K6:K${5 + numStudents})`);
+    } else {
+        sheet.getRange("I3").setValue(0);
+    }
+
+    // 2. Xử lý tiêu đề câu hỏi (dòng 5) và tỷ lệ đúng từng câu (dòng 4) từ cột L (cột 12) trở đi
+    if (numQuestions > 0) {
+        const startCol = 12; // Cột L = 12
+
+        // Đảm bảo sheet đủ số cột cần thiết
+        const requiredMaxCol = startCol + numQuestions - 1;
+        const currentMaxCol = sheet.getMaxColumns();
+        if (currentMaxCol < requiredMaxCol) {
+            sheet.insertColumnsAfter(currentMaxCol, requiredMaxCol - currentMaxCol);
+        }
+
+        // Nhãn "Tỉ lệ đúng từng câu" tại L3
+        sheet.getRange(3, startCol).setValue("Tỉ lệ đúng từng câu")
+            .setFontColor("#D9534F")
+            .setFontWeight("bold");
+
+        // Xây dựng dòng 5 (tên câu) và xác định các nhóm câu có cùng question_id (13a, 13b, 13c, 13d -> Câu 13)
+        const row5Labels = [];
+        const mergeGroups = [];
+        let idx = 0;
+
+        while (idx < numQuestions) {
+            const colItem = columnsMeta[idx];
+            const qId = colItem.question_id;
+            let endIdx = idx;
+
+            if (qId && colItem.sub_index !== null && colItem.sub_index !== undefined) {
+                while (
+                    endIdx + 1 < numQuestions &&
+                    columnsMeta[endIdx + 1].question_id === qId &&
+                    columnsMeta[endIdx + 1].sub_index !== null &&
+                    columnsMeta[endIdx + 1].sub_index !== undefined
+                ) {
+                    endIdx++;
+                }
+            }
+
+            if (endIdx > idx) {
+                // Cắt bỏ hậu tố chữ cái a/b/c/d ở cuối (VD: "Câu 13a" -> "Câu 13")
+                const baseLabel = String(colItem.label || '').replace(/[a-zA-Z]+$/, '').trim();
+                row5Labels.push(baseLabel);
+                for (let k = idx + 1; k <= endIdx; k++) {
+                    row5Labels.push("");
+                }
+                mergeGroups.push({
+                    startCol: startCol + idx,
+                    numCols: endIdx - idx + 1
+                });
+            } else {
+                row5Labels.push(String(colItem.label || '').trim());
+            }
+
+            idx = endIdx + 1;
+        }
+
+        // Ghi & định dạng dòng 5 (Header tên câu)
+        const row5Range = sheet.getRange(5, startCol, 1, numQuestions);
+        row5Range.setValues([row5Labels])
+            .setBackground("#9FC5E8")
+            .setFontWeight("bold")
+            .setHorizontalAlignment("center")
+            .setVerticalAlignment("middle")
+            .setBorder(true, true, true, true, true, true);
+
+        // Thực hiện gộp ô (merge) cho các câu nhiều ý con như Câu 13, 14, 15, 16...
+        for (const grp of mergeGroups) {
+            sheet.getRange(5, grp.startCol, 1, grp.numCols).merge();
+        }
+
+        // Ghi công thức tính % trả lời đúng ("Đ") ở dòng 4 (L4 trở đi)
+        const row4Formulas = [];
+        for (let c = 0; c < numQuestions; c++) {
+            const colLetter = columnIndexToLetter(startCol + c);
+            if (numStudents > 0) {
+                row4Formulas.push(`=COUNTIF(${colLetter}6:${colLetter}${5 + numStudents};"Đ")/${numStudents}`);
+            } else {
+                row4Formulas.push("0");
+            }
+        }
+
+        const row4Range = sheet.getRange(4, startCol, 1, numQuestions);
+        if (numStudents > 0) {
+            row4Range.setFormulas([row4Formulas]);
+        } else {
+            row4Range.setValues([row4Formulas]);
+        }
+        row4Range.setNumberFormat("0%")
+            .setFontWeight("bold")
+            .setHorizontalAlignment("center")
+            .setVerticalAlignment("middle")
+            .setBorder(true, true, true, true, true, true);
+    }
+
+    // 3. Đổ dữ liệu từng học sinh từ dòng 6 trở đi
+    if (numStudents > 0) {
+        const totalCols = 10 + numQuestions; // Cột B (2) đến cột K (11) là 10 cột + numQuestions
+        const tableRows = [];
+        const answerBgColors = [];
+
+        for (let sIdx = 0; sIdx < numStudents; sIdx++) {
+            const st = students[sIdx];
+            const rowArr = [
+                sIdx + 1,                                         // B: STT
+                st.user_name || "",                               // C: Tài khoản
+                st.display_name || class_id || "",                // D: Họ và tên
+                st.class_name || "",                              // E: Lớp
+                Number(st.question_count || 0),                   // F: Tổng câu hỏi
+                Number(st.correct_count || 0),                    // G: Đúng
+                Number(st.incorrect_count || 0),                  // H: Sai
+                Number(st.skip_count || 0),                       // I: Bỏ qua
+                formatDurationVietnamese(st.duration_seconds),    // J: Thời gian làm bài
+                Number(st.score !== undefined ? st.score : 0)     // K: Điểm
+            ];
+
+            const ansArr = Array.isArray(st.answers) ? st.answers : [];
+            const rowColors = [];
+
+            for (let qIdx = 0; qIdx < numQuestions; qIdx++) {
+                const ansVal = String(ansArr[qIdx] !== undefined && ansArr[qIdx] !== null ? ansArr[qIdx] : '').trim();
+                rowArr.push(ansVal);
+
+                if (ansVal === "Đ") {
+                    rowColors.push("#34A853"); // Xanh lá
+                } else if (ansVal === "S") {
+                    rowColors.push("#EA4335"); // Đỏ
+                } else if (ansVal === "B") {
+                    rowColors.push("#FBBC04"); // Vàng
+                } else {
+                    rowColors.push("#FFFFFF");
+                }
+            }
+
+            tableRows.push(rowArr);
+            answerBgColors.push(rowColors);
+        }
+
+        const dataRange = sheet.getRange(6, 2, numStudents, totalCols);
+        dataRange.setValues(tableRows)
+            .setVerticalAlignment("middle")
+            .setBorder(true, true, true, true, true, true);
+
+        // Căn lề & định dạng số cột thông tin học sinh (B..K)
+        sheet.getRange(6, 2, numStudents, 1).setHorizontalAlignment("center"); // STT
+        sheet.getRange(6, 5, numStudents, 5).setHorizontalAlignment("center"); // Lớp, Tổng, Đúng, Sai, Bỏ qua
+        sheet.getRange(6, 10, numStudents, 1).setHorizontalAlignment("right"); // Thời gian làm bài
+        sheet.getRange(6, 11, numStudents, 1).setNumberFormat("0.00").setHorizontalAlignment("right"); // Điểm
+
+        // Tô màu và căn giữa vùng đáp án từng câu (từ cột L trở đi)
+        if (numQuestions > 0) {
+            sheet.getRange(6, 12, numStudents, numQuestions)
+                .setBackgrounds(answerBgColors)
+                .setHorizontalAlignment("center")
+                .setFontWeight("bold");
+        }
+    }
+
+    SpreadsheetApp.flush();
+    return testObj.subject_code || "";
+}
+
+/**
+ * Chuyển đổi chỉ số cột 1-based sang chữ cái cột (VD: 12 -> L, 27 -> AA)
+ */
+function columnIndexToLetter(colIndex) {
+    let temp = colIndex;
+    let letter = "";
+    while (temp > 0) {
+        let rem = (temp - 1) % 26;
+        letter = String.fromCharCode(65 + rem) + letter;
+        temp = Math.floor((temp - rem - 1) / 26);
+    }
+    return letter;
+}
+
+/**
+ * Ghi nối tiếp subject_code vào cột W trên sheet "Theo dõi" (VD: "TOAN, SINH")
+ */
+function appendSubjectCodeToColW(followSheet, rowIndex, subjectCode) {
+    const cleanCode = String(subjectCode || '').trim().toUpperCase();
+    if (!cleanCode) return;
+
+    const cell = followSheet.getRange(rowIndex, COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO + 1);
+    const currentVal = String(cell.getValue() || '').trim();
+
+    if (!currentVal) {
+        cell.setValue(cleanCode);
+        return;
+    }
+
+    const existingList = currentVal.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    if (!existingList.includes(cleanCode)) {
+        existingList.push(cleanCode);
+        cell.setValue(existingList.join(', '));
+    }
+}
+
+/**
+ * Xóa các trigger kiểm tra báo cáo cũ của cùng examId và dọn property mồ côi
+ */
+function cleanupExistingReportTriggersForExam(examId) {
+    const props = PropertiesService.getScriptProperties();
+    const allProps = props.getProperties();
+    const triggers = ScriptApp.getProjectTriggers();
+    const activeTriggerIds = new Set(triggers.map(t => t.getUniqueId()));
+
+    for (const key of Object.keys(allProps)) {
+        if (key.startsWith(EXAM_REPORT_PROP_PREFIX)) {
+            const trigId = key.slice(EXAM_REPORT_PROP_PREFIX.length);
+            if (!activeTriggerIds.has(trigId)) {
+                props.deleteProperty(key);
+            }
+        }
+    }
+
+    for (const trigger of triggers) {
+        if (trigger.getHandlerFunction() !== EXAM_REPORT_TRIGGER_HANDLER) continue;
+
+        const trigId = trigger.getUniqueId();
+        const propKey = EXAM_REPORT_PROP_PREFIX + trigId;
+        const rawData = allProps[propKey];
+
+        if (rawData) {
+            try {
+                const parsed = JSON.parse(rawData);
+                if (String(parsed.examId) === String(examId)) {
+                    ScriptApp.deleteTrigger(trigger);
+                    props.deleteProperty(propKey);
+                }
+            } catch (e) {}
+        }
+    }
+}
+
+/**
+ * Xóa trigger báo cáo theo triggerUid
+ */
+function deleteScheduledReportTrigger(triggerUid) {
+    if (!triggerUid) return;
+    const props = PropertiesService.getScriptProperties();
+    props.deleteProperty(EXAM_REPORT_PROP_PREFIX + triggerUid);
+    ScriptApp.getProjectTriggers().forEach(t => {
+        if (t.getUniqueId() === triggerUid) {
+            ScriptApp.deleteTrigger(t);
+        }
+    });
+}
+
+/**
+ * Tạo trigger chạy sau thời gian kết thúc bài thi đúng 1 tiếng (+60 phút) đọc từ cột K
+ */
+function scheduleExamReportTriggersFromColK(followSheetName, followRowIndex, examId, colKContent) {
+    cleanupExistingReportTriggersForExam(examId);
+
+    const text = String(colKContent || '').trim();
+    if (!text) return 0;
+
+    const props = PropertiesService.getScriptProperties();
+    const now = new Date();
+    const tz = "GMT+7";
+    const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+    let scheduledCount = 0;
+
+    for (const line of lines) {
+        const parts = line.split(',').map(p => p.trim());
+        if (parts.length < 3) continue;
+
+        const subjectCode = parts[0];
+        const endDate = parseStartTimeFromCellRange(parts[1]);
+        const testId = parts[2];
+        if (!endDate || !testId) continue;
+
+        const triggerTime = new Date(endDate.getTime() + 60 * 60 * 1000);
+        if (triggerTime.getTime() <= now.getTime()) continue;
+
+        const trigger = ScriptApp.newTrigger(EXAM_REPORT_TRIGGER_HANDLER)
+            .timeBased()
+            .at(triggerTime)
+            .create();
+
+        props.setProperty(
+            EXAM_REPORT_PROP_PREFIX + trigger.getUniqueId(),
+            JSON.stringify({
+                followSheetName: followSheetName,
+                followRowIndex: Number(followRowIndex),
+                examId: String(examId),
+                subjectCode: subjectCode,
+                testId: testId,
+                scheduledAt: Utilities.formatDate(triggerTime, tz, "dd/MM/yyyy HH:mm:ss")
+            })
+        );
+        scheduledCount++;
+    }
+    return scheduledCount;
+}
+
+/**
+ * Tạo bản sao chỉ giữ giá trị (Paste Values - Ctrl+Shift+V) từ file lưu trữ (cột AO)
+ * vào thư mục ID_FOLDER_REPORT_DOWNLOAD_MANAGER và cập nhật link vào cột AP.
+ * Nếu cột AP đã có link/file cũ thì xóa bỏ trước khi tạo bản mới.
+ */
+function exportValueOnlyReportToDownloadFolder(followSheet, rowIndex, archiveSs) {
+    const folderId = typeof ID_FOLDER_REPORT_DOWNLOAD_MANAGER !== 'undefined'
+        ? String(ID_FOLDER_REPORT_DOWNLOAD_MANAGER).trim()
+        : '';
+    if (!folderId) {
+        throw new Error("Chưa cấu hình ID_FOLDER_REPORT_DOWNLOAD_MANAGER trong env.gs.");
+    }
+
+    const colAP1Based = (typeof COL_FOLLOW_EXAMS.FILE_BAO_CAO_THI !== 'undefined')
+        ? COL_FOLLOW_EXAMS.FILE_BAO_CAO_THI + 1
+        : 42; // Cột AP (0-based = 41)
+
+    const colAPCell = followSheet.getRange(rowIndex, colAP1Based);
+    const oldLinkOrId = String(colAPCell.getValue() || '').trim();
+
+    // 1. Xóa link cũ ở cột AP và đưa file cũ trên Drive vào thùng rác (nếu có)
+    if (oldLinkOrId) {
+        colAPCell.clearContent();
+        SpreadsheetApp.flush();
+
+        const oldFileId = extractSpreadsheetId(oldLinkOrId);
+        if (oldFileId) {
+            try {
+                DriveApp.getFileById(oldFileId).setTrashed(true);
+                Logger.log(`🗑️ Đã xóa file báo cáo cũ ở cột AP (${oldFileId})`);
+            } catch (trashErr) {
+                Logger.log(`⚠️ Không thể xóa file cũ (${oldFileId}): ${trashErr.message}`);
+            }
+        }
+    }
+
+    // 2. Nhân bản file từ cột AO vào folder ID_FOLDER_REPORT_DOWNLOAD_MANAGER
+    const archiveFileId = archiveSs.getId();
+    const archiveFile = DriveApp.getFileById(archiveFileId);
+    const targetFolder = DriveApp.getFolderById(folderId);
+
+    // Đặt tên file tải về (bỏ chữ "(lưu trữ)" ở cuối nếu có)
+    const downloadFileName = archiveSs.getName().replace(/\s*\(lưu trữ\)\s*$/i, '').trim();
+    const copiedFile = archiveFile.makeCopy(downloadFileName, targetFolder);
+    copiedFile.moveTo(targetFolder);
+
+    try {
+        copiedFile.addEditor("zalo-bot@zalo-bot-504707.iam.gserviceaccount.com");
+    } catch (e) {}
+
+    // 3. Mở file bản sao và chuyển toàn bộ công thức trên tất cả các sheet thành Value (Ctrl + Shift + V)
+    const valueOnlySs = SpreadsheetApp.openById(copiedFile.getId());
+    const sheets = valueOnlySs.getSheets();
+
+    for (const sh of sheets) {
+        const lastRow = sh.getLastRow();
+        const lastCol = sh.getLastColumn();
+        if (lastRow > 0 && lastCol > 0) {
+            const fullRange = sh.getRange(1, 1, lastRow, lastCol);
+            // Tương đương Ctrl + Shift + V: giữ nguyên format/màu sắc/border, chỉ ghi đè công thức bằng giá trị
+            fullRange.copyTo(fullRange, SpreadsheetApp.CopyPasteType.PASTE_VALUES, false);
+        }
+    }
+
+    // Xóa sheet "Bài thi Temp" nếu còn ít nhất 1 sheet dữ liệu khác
+    const tempSheet = valueOnlySs.getSheetByName("Bài thi Temp");
+    if (tempSheet && valueOnlySs.getSheets().length > 1) {
+        valueOnlySs.deleteSheet(tempSheet);
+    }
+
+    SpreadsheetApp.flush();
+
+    // 4. Gán link file mới vào cột AP
+    const newFileUrl = copiedFile.getUrl();
+    colAPCell.setValue(newFileUrl);
+    SpreadsheetApp.flush();
+
+    Logger.log(`✅ Đã xuất bản copy values "${downloadFileName}" vào folder tải về và gắn link cột AP.`);
+    return newFileUrl;
+}
+
+/**
+ * 2. Mở modal Form "Update BC theo môn" từ Menu
+ */
+function showUpdateReportBySubjectForm() {
+    const html = HtmlService.createHtmlOutputFromFile('UpdateReportBySubjectForm')
+        .setWidth(460)
+        .setHeight(330);
+    SpreadsheetApp.getUi().showModalDialog(html, 'Update BC theo môn');
+}
+
+/**
+ * 3. Lấy danh sách kỳ thi (Cột B) và các môn thi đã tách (Cột G) để đổ vào SelectBox trên Form
+ */
+function getExamListForSubjectReportUpdate() {
+    const mainSs = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetName = typeof FOLLOW_EXAMS_SHEET_NAME !== 'undefined' ? FOLLOW_EXAMS_SHEET_NAME : 'Theo dõi';
+    const followSheet = mainSs.getSheetByName(sheetName);
+    if (!followSheet) {
+        throw new Error(`Không tìm thấy sheet "${sheetName}".`);
+    }
+
+    const lastRow = followSheet.getLastRow();
+    if (lastRow < 3) return [];
+
+    const colBIdx = (typeof COL_FOLLOW_EXAMS.ID_KY_THI !== 'undefined') ? COL_FOLLOW_EXAMS.ID_KY_THI : 1;
+    const colCIdx = (typeof COL_FOLLOW_EXAMS.ID_TRUONG !== 'undefined') ? COL_FOLLOW_EXAMS.ID_TRUONG : 2;
+    const colEIdx = (typeof COL_FOLLOW_EXAMS.KHOI !== 'undefined') ? COL_FOLLOW_EXAMS.KHOI : 4;
+    const colGIdx = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6;
+
+    const maxCol = Math.max(colBIdx, colCIdx, colEIdx, colGIdx) + 1;
+    const data = followSheet.getRange(3, 1, lastRow - 2, maxCol).getValues();
+
+    const result = [];
+    for (let i = 0; i < data.length; i++) {
+        const row = data[i];
+        const examIdColB = String(row[colBIdx] || '').trim();
+        if (!examIdColB) continue;
+
+        const schoolId = String(row[colCIdx] || '').trim();
+        const khoi = String(row[colEIdx] || '').trim();
+        const rawSubjects = String(row[colGIdx] || '').trim();
+
+        const subjects = rawSubjects
+            ? Array.from(new Set(rawSubjects.split(',').map(s => s.trim()).filter(Boolean)))
+            : [];
+
+        result.push({
+            rowIndex: i + 3,
+            examIdColB: examIdColB,
+            schoolId: schoolId,
+            khoi: khoi,
+            subjects: subjects
+        });
+    }
+
+    return result.reverse(); // Đưa các kỳ thi mới nhất ở dưới cùng lên đầu danh sách cho dễ chọn
+}
+
+/**
+ * 4. Tìm testId của môn thi từ Cột K (hoặc fallback từ file ID ở Cột P)
+ */
+function resolveSubjectTestIdForRow(rowValues, targetSubjectCode, khoiHint) {
+    const normTarget = normalizeSubjectCode(targetSubjectCode);
+    const colKRaw = String(rowValues[COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI] || '').trim();
+
+    if (colKRaw) {
+        const matchedLine = colKRaw
+            .split('\n')
+            .map(l => l.trim())
+            .find(l => normalizeSubjectCode(l.split(',')[0]) === normTarget);
+        if (matchedLine) {
+            const parts = matchedLine.split(',').map(p => p.trim());
+            if (parts[2]) return parts[2];
+        }
+    }
+
+    // Fallback: đọc dòng 2 từ file ID ở cột P
+    const colPLink = String(rowValues[COL_FOLLOW_EXAMS.LINK_ID_FILE] || '').trim();
+    const filePId = extractSpreadsheetId(colPLink);
+    if (filePId) {
+        const ssP = SpreadsheetApp.openById(filePId);
+        const sheetsP = getTargetSheetsByKhoi(ssP, khoiHint);
+        for (const sh of sheetsP) {
+            const lastCol = sh.getLastColumn();
+            if (lastCol < 2) continue;
+            const row1 = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+            for (let c = 0; c < row1.length; c++) {
+                if (normalizeSubjectCode(row1[c]) === normTarget) {
+                    const testIdVal = String(sh.getRange(2, c + 2).getValue() || '').trim();
+                    if (testIdVal) return testIdVal;
+                }
+            }
+        }
+    }
+
+    return '';
+}
+
+/**
+ * 5. Đọc danh sách thứ tự câu hỏi từ dòng 6 trở đi của môn tương ứng trong file ở Cột Q
+ *    Cấu trúc mỗi block môn trên file cột Q:
+ *    - Dòng 1: Tên môn (VD: TOAN ở cột A, VATLY ở cột E)
+ *    - Dòng 5: Câu | ID học liệu | ID Thường
+ *    - Dòng 6+: Dữ liệu từng câu
+ */
+function readQuestionOrderFromColQFile(colQFileLinkOrId, targetSubjectCode, khoiHint) {
+    const fileId = extractSpreadsheetId(colQFileLinkOrId);
+    if (!fileId) {
+        throw new Error("Cột Q (Link file check đề thi) đang trống hoặc không đúng định dạng link Google Sheet.");
+    }
+
+    const normTarget = normalizeSubjectCode(targetSubjectCode);
+    const ssQ = SpreadsheetApp.openById(fileId);
+    const sheetsQ = getTargetSheetsByKhoi(ssQ, khoiHint);
+
+    for (const sh of sheetsQ) {
+        const lastCol = sh.getLastColumn();
+        const lastRow = sh.getLastRow();
+        if (lastCol < 3 || lastRow < 6) continue;
+
+        const row1 = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+        for (let colIdx = 0; colIdx < row1.length; colIdx++) {
+            const headerSub = normalizeSubjectCode(row1[colIdx]);
+            if (headerSub !== normTarget) continue;
+
+            // Tìm thấy block của môn học tại colIdx (0-based):
+            // colIdx + 1: Cột "Câu"
+            // colIdx + 2: Cột "ID học liệu"
+            // colIdx + 3: Cột "ID Thường"
+            const numRows = lastRow - 5;
+            const blockValues = sh.getRange(6, colIdx + 1, numRows, 3).getValues();
+            const items = [];
+
+            for (let r = 0; r < blockValues.length; r++) {
+                const cau = String(blockValues[r][0] || '').trim();
+                const idHocLieu = String(blockValues[r][1] || '').trim();
+                const idThuong = String(blockValues[r][2] || '').trim();
+
+                // Dừng hoặc bỏ qua nếu cả 3 ô đều trống
+                if (!cau && !idHocLieu && !idThuong) continue;
+
+                items.push({
+                    cau: cau,
+                    question_order: items.length + 1,
+                    id_hoc_lieu: idHocLieu,
+                    id_thuong: idThuong,
+                    question_id: idThuong || idHocLieu
+                });
+            }
+
+            if (items.length === 0) {
+                throw new Error(`Tìm thấy môn "${targetSubjectCode}" trong file cột Q nhưng từ dòng 6 trở đi chưa có dữ liệu câu hỏi.`);
+            }
+
+            return items;
+        }
+    }
+
+    throw new Error(`Không tìm thấy cột môn "${targetSubjectCode}" trong file ở cột Q.`);
+}
+
+/**
+ * 6. Hàm lấy báo cáo chi tiết với cờ kiemLaiThuTu=true
+ */
+function getExamDetailedReportDataWithRecheckOrder(examId, schoolId, testId) {
+    const baseUrl = (typeof WEBHOOK_GET_BAO_CAO_TRANG_THAI !== 'undefined' && WEBHOOK_GET_BAO_CAO_TRANG_THAI)
+        ? WEBHOOK_GET_BAO_CAO_TRANG_THAI.replace(/\/+$/, '')
+        : 'http://54.179.87.223/api/v2/bao-cao';
+    const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+
+    const detailUrl = `${baseUrl}/${encodeURIComponent(examId)}?schoolId=${encodeURIComponent(schoolId)}&kiemLaiThuTu=true&testId=${encodeURIComponent(testId)}`;
+    const response = UrlFetchApp.fetch(detailUrl, {
+        method: "get",
+        headers: {
+            "Accept": "*/*",
+            "X-Api-Token": apiToken
+        },
+        muteHttpExceptions: true
+    });
+
+    const resCode = response.getResponseCode();
+    const resText = response.getContentText();
+    if (resCode < 200 || resCode >= 300) {
+        throw new Error(`API lấy chi tiết báo cáo (kiemLaiThuTu=true) trả lỗi (${resCode}): ${resText}`);
+    }
+
+    return JSON.parse(resText);
+}
+
+/**
+ * 7. Hàm xử lý chính khi người dùng submit Form "Update BC theo môn":
+ *    - Chuyển cột X -> "Xuất update BC"
+ *    - Đọc danh sách câu hỏi từ dòng 6 của file cột Q -> gửi POST lên WEBHOOK_POST_THU_TU
+ *    - Gọi API kiểm tra trạng thái -> nếu status === 200:
+ *        + Gọi API lấy báo cáo với kiemLaiThuTu=true
+ *        + Ghi đè sheet môn học vào file lưu trữ ở cột AO
+ *        + Cập nhật lại cột W (nếu chưa có mã môn)
+ *        + Xuất lại bản copy values (xóa "Bài thi Temp") sang folder tải về và gắn link cột AP
+ *        + Chuyển cột X -> "Đã xuất update BC"
+ */
+function processUpdateReportBySubject(params) {
+    const rowIndex = Number(params.rowIndex);
+    const subjectCode = String(params.subjectCode || '').trim();
+    if (!rowIndex || !subjectCode) {
+        throw new Error("Thiếu thông tin dòng kỳ thi hoặc mã môn thi.");
+    }
+
+    const mainSs = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetName = typeof FOLLOW_EXAMS_SHEET_NAME !== 'undefined' ? FOLLOW_EXAMS_SHEET_NAME : 'Theo dõi';
+    const followSheet = mainSs.getSheetByName(sheetName);
+    if (!followSheet) throw new Error(`Không tìm thấy sheet "${sheetName}".`);
+
+    const followLastCol = Math.max(followSheet.getLastColumn(), COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU + 1);
+    const rowValues = followSheet.getRange(rowIndex, 1, 1, followLastCol).getValues()[0];
+
+    const colX1Based = (typeof COL_FOLLOW_EXAMS.TT_XUAT_BC !== 'undefined') ? COL_FOLLOW_EXAMS.TT_XUAT_BC + 1 : 24; // Cột X
+    const colAC1Based = (typeof COL_FOLLOW_EXAMS.TRANG_THAI_TONG !== 'undefined') ? COL_FOLLOW_EXAMS.TRANG_THAI_TONG + 1 : 29; // Cột AC
+    const colGIndex = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6;
+    const colWIndex = (typeof COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO !== 'undefined') ? COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO : 22;
+
+    const examIdColB = String(rowValues[COL_FOLLOW_EXAMS.ID_KY_THI] || '').trim();
+    const examIdConfigColO = String(rowValues[COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH] || '').trim();
+    const effectiveExamId = examIdConfigColO || examIdColB;
+    const schoolId = String(rowValues[COL_FOLLOW_EXAMS.ID_TRUONG] || '').trim();
+    const khoi = String(rowValues[COL_FOLLOW_EXAMS.KHOI] || '').trim();
+    const colQLink = String(rowValues[COL_FOLLOW_EXAMS.LINK_CHECK_DE_THI] || '').trim();
+
+    if (!effectiveExamId) throw new Error("Không tìm thấy ID kỳ thi (cột B / cột O).");
+    if (!schoolId) throw new Error("Không tìm thấy ID trường (cột C).");
+
+    const testId = resolveSubjectTestIdForRow(rowValues, subjectCode, khoi);
+    if (!testId) {
+        throw new Error(`Không tìm thấy testId của môn "${subjectCode}" ở cột K hoặc file cột P.`);
+    }
+
+    const postOrderUrl = typeof WEBHOOK_POST_THU_TU !== 'undefined' ? String(WEBHOOK_POST_THU_TU).trim() : '';
+    if (!postOrderUrl) {
+        throw new Error("Chưa cấu hình WEBHOOK_POST_THU_TU trong file env.gs.");
+    }
+
+    const baseUrl = (typeof WEBHOOK_GET_BAO_CAO_TRANG_THAI !== 'undefined' && WEBHOOK_GET_BAO_CAO_TRANG_THAI)
+        ? WEBHOOK_GET_BAO_CAO_TRANG_THAI.replace(/\/+$/, '')
+        : 'http://54.179.87.223/api/v2/bao-cao';
+    const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+
+    try {
+        // 1. Chuyển trạng thái cột X sang "Xuất update BC"
+        followSheet.getRange(rowIndex, colX1Based).setValue("Xuất update BC");
+        SpreadsheetApp.flush();
+
+        // 2. Đọc danh sách câu hỏi từ dòng 6 của file cột Q
+        const questionList = readQuestionOrderFromColQFile(colQLink, subjectCode, khoi);
+
+        // 3. Gửi danh sách lên API WEBHOOK_POST_THU_TU
+        const orderPayload = {
+            exam_id: effectiveExamId,
+            examId: effectiveExamId,
+            school_id: schoolId,
+            schoolId: schoolId,
+            test_id: testId,
+            testId: testId,
+            subject_code: normalizeSubjectCode(subjectCode),
+            subjectCode: normalizeSubjectCode(subjectCode),
+            questions: questionList
+        };
+
+        const postOrderRes = UrlFetchApp.fetch(postOrderUrl, {
+            method: "post",
+            contentType: "application/json",
+            headers: {
+                "Accept": "*/*",
+                "X-Api-Token": apiToken
+            },
+            payload: JSON.stringify(orderPayload),
+            muteHttpExceptions: true
+        });
+
+        const postCode = postOrderRes.getResponseCode();
+        const postText = postOrderRes.getContentText();
+        if (postCode < 200 || postCode >= 300) {
+            throw new Error(`API gửi thứ tự (WEBHOOK_POST_THU_TU) trả lỗi (${postCode}): ${postText}`);
+        }
+
+        // 4. Gọi API kiểm tra trạng thái
+        const statusUrl = `${baseUrl}/${encodeURIComponent(effectiveExamId)}/trang-thai?schoolId=${encodeURIComponent(schoolId)}&testId=${encodeURIComponent(testId)}`;
+        const statusRes = UrlFetchApp.fetch(statusUrl, {
+            method: "get",
+            headers: {
+                "Accept": "*/*",
+                "X-Api-Token": apiToken
+            },
+            muteHttpExceptions: true
+        });
+
+        const statusHttpCode = statusRes.getResponseCode();
+        const statusText = statusRes.getContentText();
+        let statusJson = {};
+        try {
+            statusJson = JSON.parse(statusText);
+        } catch (e) {
+            throw new Error(`Phản hồi API trạng thái không hợp lệ (HTTP ${statusHttpCode}): ${statusText}`);
+        }
+
+        const apiStatus = Number(statusJson.status !== undefined ? statusJson.status : statusHttpCode);
+        if (apiStatus !== 200) {
+            throw new Error(`Báo cáo môn ${subjectCode} chưa sẵn sàng hoặc không tồn tại (status: ${apiStatus} - ${statusJson.message || statusText}).`);
+        }
+
+        // 5. Status === 200 -> Call API lấy chi tiết báo cáo với kiemLaiThuTu=true
+        const detailReportData = getExamDetailedReportDataWithRecheckOrder(effectiveExamId, schoolId, testId);
+
+        // 6. Mở file lưu trữ ở cột AO (hoặc tạo nếu chưa có) và ghi đè sheet của môn vừa cập nhật
+        const latestRowValues = followSheet.getRange(rowIndex, 1, 1, followLastCol).getValues()[0];
+        const reportSs = getOrCreateExamReportSpreadsheet(followSheet, rowIndex, latestRowValues, detailReportData.exam_date);
+        const completedSubjectCode = buildSubjectReportSheet(reportSs, detailReportData) || subjectCode;
+
+        // 7. Đảm bảo mã môn có mặt trong cột W
+        appendSubjectCodeToColW(followSheet, rowIndex, completedSubjectCode);
+        SpreadsheetApp.flush();
+
+        // 8. Xuất lại bản copy values (xóa sheet "Bài thi Temp") vào folder tải về & cập nhật link cột AP
+        exportValueOnlyReportToDownloadFolder(followSheet, rowIndex, reportSs);
+
+        // 9. Cập nhật trạng thái cột X thành "Đã xuất update BC"
+        followSheet.getRange(rowIndex, colX1Based).setValue("Đã xuất update BC");
+        SpreadsheetApp.flush();
+
+        // 10. Kiểm tra cột G & cột W khớp nhau thì đánh dấu cột AC là "Done"
+        const updatedRowValues = followSheet.getRange(rowIndex, 1, 1, followLastCol).getValues()[0];
+        const subjectsInColG = String(updatedRowValues[colGIndex] || '').trim();
+        const subjectsInColW = String(updatedRowValues[colWIndex] || '').trim();
+        if (typeof areSubjectListsMatched === 'function' && areSubjectListsMatched(subjectsInColG, subjectsInColW)) {
+            followSheet.getRange(rowIndex, colAC1Based).setValue("Done");
+            SpreadsheetApp.flush();
+        }
+
+        return {
+            success: true,
+            message: `Đã gửi ${questionList.length} câu hỏi từ cột Q và cập nhật xong báo cáo môn ${completedSubjectCode} (Dòng ${rowIndex}).`
+        };
+
+    } catch (err) {
+        followSheet.getRange(rowIndex, colX1Based).setValue("Lỗi xuất BC");
+        SpreadsheetApp.flush();
+        throw err;
+    }
+}
+
+/**
+ * Chuẩn hóa danh sách mã môn từ chuỗi phân tách dấu phẩy và kiểm tra 2 cột có chứa cùng tập môn thi không
+ */
+function areSubjectListsMatched(colGText, colWText) {
+    const parseSet = (raw) => {
+        const items = String(raw || '')
+            .split(',')
+            .map(s => normalizeSubjectCode(s))
+            .filter(Boolean);
+        return Array.from(new Set(items)).sort();
+    };
+
+    const listG = parseSet(colGText);
+    const listW = parseSet(colWText);
+
+    if (listG.length === 0 || listG.length !== listW.length) {
+        return false;
+    }
+
+    return listG.every((code, idx) => code === listW[idx]);
+}
+
+/**
+ * Callback Trigger sau giờ kết thúc thi 1 tiếng: kiểm tra is_ready -> xuất báo cáo & ghi cột W
+ */
+function executeScheduledExamReportTrigger(e) {
+    const triggerUid = e && e.triggerUid ? String(e.triggerUid) : '';
+    const props = PropertiesService.getScriptProperties();
+    if (!triggerUid) return;
+
+    const rawPayload = props.getProperty(EXAM_REPORT_PROP_PREFIX + triggerUid);
+    if (!rawPayload) {
+        deleteScheduledReportTrigger(triggerUid);
+        return;
+    }
+
+    const task = JSON.parse(rawPayload);
+    const baseUrl = (typeof WEBHOOK_GET_BAO_CAO_TRANG_THAI !== 'undefined' && WEBHOOK_GET_BAO_CAO_TRANG_THAI)
+        ? WEBHOOK_GET_BAO_CAO_TRANG_THAI.replace(/\/+$/, '')
+        : 'http://54.179.87.223/api/v2/bao-cao';
+    const apiToken = typeof API_TOKEN_CAU_HINH !== 'undefined' ? API_TOKEN_CAU_HINH : '';
+
+    const mainSs = SpreadsheetApp.getActiveSpreadsheet();
+    const followSheet = mainSs.getSheetByName(task.followSheetName || FOLLOW_EXAMS_SHEET_NAME);
+    if (!followSheet) throw new Error(`Không tìm thấy sheet "${task.followSheetName || FOLLOW_EXAMS_SHEET_NAME}".`);
+
+    const followLastCol = Math.max(followSheet.getLastColumn(), COL_FOLLOW_EXAMS.NOI_DUNG_CAU_HINH_CU + 1);
+    const rowValues = followSheet.getRange(task.followRowIndex, 1, 1, followLastCol).getValues()[0];
+
+    const currentExamId = String(rowValues[COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH] || '').trim();
+    const schoolId = String(rowValues[COL_FOLLOW_EXAMS.ID_TRUONG] || '').trim();
+    const colKRaw = String(rowValues[COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI] || '').trim();
+
+    const colX1Based = (typeof COL_FOLLOW_EXAMS.TT_XUAT_BC !== 'undefined') ? COL_FOLLOW_EXAMS.TT_XUAT_BC + 1 : 24;   // Cột X
+    const colAC1Based = (typeof COL_FOLLOW_EXAMS.TRANG_THAI_TONG !== 'undefined') ? COL_FOLLOW_EXAMS.TRANG_THAI_TONG + 1 : 29; // Cột AC
+    const colGIndex = (typeof COL_FOLLOW_EXAMS.MON_THI !== 'undefined') ? COL_FOLLOW_EXAMS.MON_THI : 6; // Cột G
+    const colWIndex = (typeof COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO !== 'undefined') ? COL_FOLLOW_EXAMS.MON_DA_CO_BAO_CAO : 22; // Cột W
+
+    let resolvedTestId = task.testId || '';
+    if (colKRaw) {
+        const matchedLine = colKRaw
+            .split('\n')
+            .map(l => l.trim())
+            .find(l => normalizeSubjectCode(l.split(',')[0]) === normalizeSubjectCode(task.subjectCode));
+        if (matchedLine) {
+            const lineParts = matchedLine.split(',').map(p => p.trim());
+            if (lineParts[2]) resolvedTestId = lineParts[2];
+        }
+    }
+
+    const statusUrl = `${baseUrl}/${encodeURIComponent(currentExamId)}/trang-thai?schoolId=${encodeURIComponent(schoolId)}&testId=${encodeURIComponent(resolvedTestId)}`;
+    const response = UrlFetchApp.fetch(statusUrl, {
+        method: "get",
+        headers: { "Accept": "*/*", "X-Api-Token": apiToken },
+        muteHttpExceptions: true
+    });
+
+    const resCode = response.getResponseCode();
+    const resText = response.getContentText();
+
+    let statusJson = {};
+    try {
+        statusJson = JSON.parse(resText);
+    } catch (parseErr) {
+        throw new Error(`Phản hồi API báo cáo trạng thái không phải JSON hợp lệ (HTTP ${resCode}): ${resText}`);
+    }
+
+    const apiStatus = Number(statusJson.status !== undefined ? statusJson.status : resCode);
+
+    // Xóa trigger hiện tại sau khi kiểm tra xong
+    deleteScheduledReportTrigger(triggerUid);
+
+    if (apiStatus === 400 || apiStatus === 401 || apiStatus === 404) {
+        Logger.log(`🛑 [Status ${apiStatus}] Môn ${task.subjectCode} (testId: ${resolvedTestId}) không tồn tại. Đã xóa trigger và ngừng hỏi tiếp.`);
+        return;
+    }
+
+    if (apiStatus === 409) {
+        Logger.log(`⏳ [Status 409] Báo cáo môn ${task.subjectCode} (testId: ${resolvedTestId}) chưa sẵn sàng. Hẹn gọi lại sau 15 phút.`);
+        rescheduleExamReportTriggerAfter15Mins({ ...task, testId: resolvedTestId });
+        return;
+    }
+
+    if (apiStatus !== 200) {
+        throw new Error(`API báo cáo trạng thái trả về status không mong đợi (${apiStatus}): ${resText}`);
+    }
+
+    // --- STATUS === 200: Bắt đầu luồng xuất báo cáo ---
+    try {
+        // 1. Chuyển trạng thái cột X thành "Sẵn sàng xuất BC"
+        followSheet.getRange(task.followRowIndex, colX1Based).setValue("Sẵn sàng xuất BC");
+        SpreadsheetApp.flush();
+
+        // 2. Lấy dữ liệu chi tiết báo cáo và tạo/cập nhật sheet vào file lưu trữ (cột AO)
+        const detailReportData = getExamDetailedReportData(currentExamId, schoolId, resolvedTestId);
+        const latestRowValues = followSheet.getRange(task.followRowIndex, 1, 1, followLastCol).getValues()[0];
+
+        const reportSs = getOrCreateExamReportSpreadsheet(followSheet, task.followRowIndex, latestRowValues, detailReportData.exam_date);
+        const completedSubjectCode = buildSubjectReportSheet(reportSs, detailReportData) || task.subjectCode;
+
+        // 3. Ghi nối tiếp subject_code vào cột W
+        appendSubjectCodeToColW(followSheet, task.followRowIndex, completedSubjectCode);
+        SpreadsheetApp.flush();
+
+        // 4. Copy values (Ctrl+Shift+V) sang folder ID_FOLDER_REPORT_DOWNLOAD_MANAGER, xóa link cũ và cập nhật cột AP
+        exportValueOnlyReportToDownloadFolder(followSheet, task.followRowIndex, reportSs);
+
+        // 5. Cập nhật trạng thái cột X thành "Đã xuất BC"
+        followSheet.getRange(task.followRowIndex, colX1Based).setValue("Đã xuất BC");
+        SpreadsheetApp.flush();
+
+        // 6. Kiểm tra danh sách môn ở cột G và cột W: nếu đã đủ toàn bộ môn -> chuyển cột AC thành "Done"
+        const updatedRowValues = followSheet.getRange(task.followRowIndex, 1, 1, followLastCol).getValues()[0];
+        const subjectsInColG = String(updatedRowValues[colGIndex] || '').trim();
+        const subjectsInColW = String(updatedRowValues[colWIndex] || '').trim();
+
+        if (areSubjectListsMatched(subjectsInColG, subjectsInColW)) {
+            followSheet.getRange(task.followRowIndex, colAC1Based).setValue("Done");
+            SpreadsheetApp.flush();
+            Logger.log(`🎉 Dòng ${task.followRowIndex}: Cột W (${subjectsInColW}) đã khớp đủ với cột G (${subjectsInColG}) -> Chuyển cột AC thành "Done".`);
+        }
+
+    } catch (exportErr) {
+        followSheet.getRange(task.followRowIndex, colX1Based).setValue("Lỗi xuất BC");
+        SpreadsheetApp.flush();
+        throw exportErr;
+    }
+}
+
+/**
  * Hàm điều phối chính khi dòng được chuyển sang trạng thái "Chờ gửi" ở cột "Gửi thông tin cấu hình":
  * 1. Ghi thời gian thi & ID bài thi vào file ID ở cột P
  * 2. Tạo trigger cho từng môn (chạy trước giờ bắt đầu thi 5 phút) để gọi API /api/v2/thu-tu
@@ -1000,16 +2140,25 @@ function processFollowExamConfigRow(sheet, rowIndex) {
 
         const examData = getExamConfigData(examId);
 
-        // 1. Ghi thời gian thi & ID bài thi vào file ID
+        // 1. Cập nhật ngay cột K (MON, endTime, testId sắp xếp theo endTime) và tạo trigger báo cáo (+1h)
+        const endTimesTextColK = formatExamEndTimesForColK(examData);
+        const colKIndex1Based = (typeof COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI !== 'undefined')
+            ? COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI + 1
+            : 11; // Cột K
+        sheet.getRange(rowIndex, colKIndex1Based).setValue(endTimesTextColK);
+        SpreadsheetApp.flush();
+
+        const reportTriggerCount = scheduleExamReportTriggersFromColK(sheet.getName(), rowIndex, examId, endTimesTextColK);
+
+        // 2. Làm sạch dữ liệu cũ và ghi thời gian thi & ID bài thi mới vào file ID (cột P)
         writeExamConfigToTargetFile(linkFileId, examData, khoi);
 
-        // 2. Tạo trigger trước giờ thi 5 phút cho từng môn để gọi API /api/v2/thu-tu
+        // 3. Xóa trigger cũ và tạo lại trigger trước giờ thi 5 phút theo đúng thời gian mới
         const triggerCount = scheduleExamOrderTriggers(sheet.getName(), rowIndex, linkFileId, examId, khoi);
 
-        // 3. Định dạng, so sánh diff và gửi thông báo lên Teams
+        // 4. Định dạng, so sánh diff và gửi thông báo lên Teams
         const examName = (examData.examName && String(examData.examName).trim()) ? String(examData.examName).trim() : "Thi";
         const rawNewMessage = formatExamConfigMessage(examData, examName, truong, khoi);
-
         const messageToSend = highlightDiffConfigMessage(oldConfigMessage, rawNewMessage);
 
         sendTeamMessage(messageToSend, "", nhomBcKd);
@@ -1031,4 +2180,113 @@ function processFollowExamConfigRow(sheet, rowIndex) {
         ss.toast(`Dòng ${rowIndex}: ${errMsg}`, "Gửi lỗi", 8);
         return false;
     }
+}
+
+/**
+ * HÀM TEST NHANH TOÀN BỘ LUỒNG (Chạy trực tiếp trên Apps Script Editor)
+ * Thay TEST_ROW_INDEX bằng số dòng bạn nhập dữ liệu mẫu trên sheet "Theo dõi"
+ */
+function testFullExamPipeline() {
+    const TEST_ROW_INDEX = 16; // <-- Sửa lại đúng số dòng test của bạn
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const followSheet = ss.getSheetByName(FOLLOW_EXAMS_SHEET_NAME);
+
+    Logger.log("=== BƯỚC 1: TEST GỬI CẤU HÌNH, GHI CỘT K & TẠO TRIGGER ===");
+    const step1Ok = processFollowExamConfigRow(followSheet, TEST_ROW_INDEX);
+    if (!step1Ok) {
+        Logger.log("❌ Bước 1 thất bại, kiểm tra lại Nhật ký thực thi.");
+        return;
+    }
+
+    // Kiểm tra xem có trigger báo cáo nào vừa được tạo cho dòng này không
+    const props = PropertiesService.getScriptProperties().getProperties();
+    const reportTriggerKeys = Object.keys(props).filter(k => k.startsWith(EXAM_REPORT_PROP_PREFIX));
+
+    if (reportTriggerKeys.length === 0) {
+        Logger.log("⚠️ Không có trigger báo cáo nào được tạo (có thể giờ kết thúc thi đã qua hơn 1 tiếng). Đang chạy giả lập trực tiếp cho môn đầu tiên ở cột K...");
+        
+        // Giả lập gọi trực tiếp luồng xuất báo cáo nếu endTime đã ở quá khứ
+        const colKVal = String(followSheet.getRange(TEST_ROW_INDEX, COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI + 1).getValue() || '').trim();
+        const firstLine = colKVal.split('\n')[0];
+        if (firstLine) {
+            const [subjectCode, , testId] = firstLine.split(',').map(s => s.trim());
+            const fakeTrigId = "TEST_MANUAL_" + Date.now();
+            PropertiesService.getScriptProperties().setProperty(
+                EXAM_REPORT_PROP_PREFIX + fakeTrigId,
+                JSON.stringify({
+                    followSheetName: followSheet.getName(),
+                    followRowIndex: TEST_ROW_INDEX,
+                    examId: String(followSheet.getRange(TEST_ROW_INDEX, COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH + 1).getValue()).trim(),
+                    subjectCode: subjectCode,
+                    testId: testId
+                })
+            );
+            Logger.log(`=== BƯỚC 2: GIẢ LẬP CHẠY TRIGGER BÁO CÁO CHO MÔN ${subjectCode} ===`);
+            executeScheduledExamReportTrigger({ triggerUid: fakeTrigId });
+        }
+        return;
+    }
+
+    // Nếu đã tạo trigger thật -> Lấy triggerUid của môn đầu tiên và kích hoạt chạy ngay lập tức
+    const firstPropKey = reportTriggerKeys[0];
+    const triggerUid = firstPropKey.slice(EXAM_REPORT_PROP_PREFIX.length);
+    Logger.log(`=== BƯỚC 2: KÍCH HOẠT NGAY TRIGGER BÁO CÁO (${triggerUid}) ===`);
+    executeScheduledExamReportTrigger({ triggerUid: triggerUid });
+}
+
+/**
+ * Test độc lập Bước 2: Kiểm tra is_ready -> Clone file BC -> Xuất sheet môn -> Ghi cột W
+ */
+/**
+ * Test độc lập Bước 2 cho TẤT CẢ các môn của dòng:
+ * Kiểm tra is_ready -> Clone/Mở file BC chung -> Xuất từng sheet môn -> Ghi nối tiếp cột W
+ */
+function testReportGenerationOnly() {
+    const TEST_ROW_INDEX = 16;
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const followSheet = ss.getSheetByName(FOLLOW_EXAMS_SHEET_NAME);
+
+    const examId = String(followSheet.getRange(TEST_ROW_INDEX, COL_FOLLOW_EXAMS.ID_KY_THI_CAU_HINH + 1).getValue()).trim();
+    const colKVal = String(followSheet.getRange(TEST_ROW_INDEX, COL_FOLLOW_EXAMS.THOI_GIAN_KET_THUC_BAI_THI + 1).getValue() || '').trim();
+
+    if (!colKVal) {
+        Logger.log("⚠️ Cột K đang trống. Hãy chạy Bước 1 trước để lấy dữ liệu cột K.");
+        return;
+    }
+
+    const lines = colKVal.split('\n').map(l => l.trim()).filter(Boolean);
+    Logger.log(`📋 Tìm thấy ${lines.length} môn ở cột K dòng ${TEST_ROW_INDEX}. Bắt đầu chạy lần lượt...`);
+
+    const props = PropertiesService.getScriptProperties();
+
+    for (let i = 0; i < lines.length; i++) {
+        const parts = lines[i].split(',').map(s => s.trim());
+        if (parts.length < 3) {
+            Logger.log(`⚠️ Bỏ qua dòng không hợp lệ ở cột K: "${lines[i]}"`);
+            continue;
+        }
+
+        const [subjectCode, , testId] = parts;
+        const fakeTrigId = `TEST_REPORT_${i}_${Date.now()}`;
+
+        props.setProperty(
+            EXAM_REPORT_PROP_PREFIX + fakeTrigId,
+            JSON.stringify({
+                followSheetName: followSheet.getName(),
+                followRowIndex: TEST_ROW_INDEX,
+                examId: examId,
+                subjectCode: subjectCode,
+                testId: testId
+            })
+        );
+
+        Logger.log(`🚀 [${i + 1}/${lines.length}] Đang chạy xuất báo cáo - Môn: ${subjectCode} (testId: ${testId})`);
+        try {
+            executeScheduledExamReportTrigger({ triggerUid: fakeTrigId });
+        } catch (err) {
+            Logger.log(`❌ Lỗi khi xử lý môn ${subjectCode}: ${err.message}`);
+        }
+    }
+
+    Logger.log(`🏁 Hoàn tất chạy test cho toàn bộ ${lines.length} môn của dòng ${TEST_ROW_INDEX}.`);
 }
