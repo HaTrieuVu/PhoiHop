@@ -69,11 +69,12 @@ const COL_FOLLOW_EXAMS = {
     KHOI:                       7,  // Cột H (7): Khối (10, 11, 12...)
     NGAY_THI:                   9,  // Cột J (9): Ngày thi
     THOI_GIAN_KET_THUC_BAI_THI: 10, // Cột K (10): Thời gian kết thúc bài thi (Danh sách MON, endTime, testId)
-    LOAI:                       12, // Cột M (12): Đề → chỉ xử lý khi = "Trường"
+    LOAI:                       12, // Cột M (12): Đề ("Trường" / "Onluyen")
     LINK_FOLDER:                14, // Cột O (14): Link đề gốc / Link folder cha
     ID_KY_THI_CAU_HINH:         15, // Cột P (15): ID kỳ thi cấu hình (examId)
     LINK_ID:                    16, // Cột Q (16): Link file ID bài thi
     NHOM_KD:                    20, // Cột U (20): Tên nhóm kinh doanh nhận thông báo Teams
+    LOAI_DE_TU_CHON:            21, // Cột V (21): Loại đề ("Tự chọn")
     MON_DA_CO_BAO_CAO:          22, // Cột W (22): DS Môn đã xuất BC (VD: TOAN, SINH)
     TT_XUAT_BC:                 23, // Cột X (1-based: 24) - Trạng thái xuất BC ("Sẵn sàng xuất BC", "Đã xuất BC", "Lỗi xuất BC")
     TRANG_THAI_TONG:            28, // Cột AC (1-based: 29) - Báo cáo ("Done"...)
